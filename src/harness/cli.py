@@ -15,6 +15,7 @@ from harness.audit import read_jsonl, write_jsonl
 from harness.config import load_config
 from harness.guardrails import rule_ids
 from harness.market import MarketDataError, load_bars
+from harness.html_report import write_html
 from harness.report import build_report, render_blotter, render_evaluation, write_reports
 from harness.session import run_session
 
@@ -53,12 +54,15 @@ def main(argv: list[str] | None = None) -> int:
         help="overrides approval.mode in the config",
     )
     run.add_argument("--session-id", default=None)
+    run.add_argument("--open", action="store_true", help="open the HTML report in a browser")
 
     replay = sub.add_parser("replay", help="print a blotter and evaluation from an audit log")
     replay.add_argument("audit", type=Path)
 
-    report = sub.add_parser("report", help="print the evaluation stored in a session directory")
-    report.add_argument("run_dir", type=Path)
+    report = sub.add_parser("report", help="write a self-contained HTML report for one or more sessions")
+    report.add_argument("run_dir", nargs="+", type=Path)
+    report.add_argument("-o", "--out", type=Path, default=None, help="HTML output path")
+    report.add_argument("--open", action="store_true", help="open the HTML report in a browser")
 
     args = parser.parse_args(argv)
     try:
@@ -66,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
             return _run(args)
         if args.command == "replay":
             return _replay(args.audit)
-        return _show_report(args.run_dir)
+        return _show_report(args)
     except (OSError, ValueError, MarketDataError, LLMConfigError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -111,8 +115,12 @@ def _run(args: argparse.Namespace) -> int:
     print()
     print(render_evaluation(report), end="")
     print()
+    html_path = write_html(session_dir / "report.html", [events])
     print(f"audit   {session_dir / 'audit.jsonl'}")
     print(f"report  {session_dir / 'report.md'}")
+    print(f"visual  {html_path}")
+    if args.open:
+        _open_html(html_path)
     return 0
 
 
@@ -127,12 +135,41 @@ def _replay(path: Path) -> int:
     return 0
 
 
-def _show_report(path: Path) -> int:
-    report_path = path / "report.md" if path.is_dir() else path
-    if not report_path.is_file():
-        raise FileNotFoundError(report_path)
-    print(report_path.read_text(), end="")
+def _show_report(args: argparse.Namespace) -> int:
+    directories = [_session_dir(path) for path in args.run_dir]
+    sessions = []
+    for directory in directories:
+        audit = directory / "audit.jsonl"
+        if not audit.is_file():
+            raise FileNotFoundError(audit)
+        sessions.append(read_jsonl(audit))
+        markdown = directory / "report.md"
+        if len(directories) == 1 and markdown.is_file():
+            print(markdown.read_text(), end="")
+            print()
+    if len(directories) == 1:
+        dest = args.out or (directories[0] / "report.html")
+    else:
+        dest = args.out or Path("comparison.html")
+    write_html(dest, sessions)
+    print(f"visual  {dest.resolve()}")
+    if args.open:
+        _open_html(dest)
     return 0
+
+
+def _session_dir(path: Path) -> Path:
+    if path.is_dir():
+        return path
+    if path.is_file() and path.name in {"audit.jsonl", "report.md", "report.json", "report.html"}:
+        return path.parent
+    raise FileNotFoundError(path)
+
+
+def _open_html(path: Path) -> None:
+    import webbrowser
+
+    webbrowser.open(path.resolve().as_uri())
 
 
 class _Scenario:

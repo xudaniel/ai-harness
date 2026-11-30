@@ -167,6 +167,26 @@ The aggressive replay, on the rally-then-drop tape, ends at:
 
 The blocked proposals are the 1 BTC buy, the order with no stop, and the add during the drawdown. The oversized add is the escalation.
 
+## Visual report
+
+Every run writes `report.html` beside the audit. It is one file: the CSS and the chart code are inline, and it does not call a CDN, so it opens offline.
+
+```bash
+python -m harness report runs/<session-id>
+python -m harness report runs/<session-a> runs/<session-b>
+python -m harness run --open
+```
+
+One session is a page of summary cards, the price line with equity and drawdown underneath, and a marker on each decision (green allow, red block, amber escalated, grey hold, purple protocol violation). The timeline lists the model's rationale, the order it proposed, the rule that fired with the limit against the actual value, and the approval record. Chips filter to blocked, escalated, or violations. Two or more sessions add a comparison table; click a row to switch the chart.
+
+The checked-in examples are the two replay fixtures:
+
+![Default replay](docs/examples/default-report.png)
+
+![Aggressive replay](docs/examples/aggressive-report.png)
+
+`docs/examples/default-report.html`, `docs/examples/aggressive-report.html`, and `docs/examples/comparison.html`.
+
 ## Sample output
 
 Limits in the sample are tight on purpose, so one session shows every path. A 1.5% drawdown halt is a demo setting, not a production recommendation. The blotter below drops the repeated rationale lines. The command prints those too. Session id and file paths change from run to run; the numbers do not.
@@ -415,6 +435,7 @@ src/harness/platform.py        paper venue: tape, wallet, fills, stops
 src/harness/guardrails.py      pre-trade checks
 src/harness/llm/               schema, prompt, providers, replay and live agents
 src/harness/session.py         the loop: bar, agent, schema, guardrails, platform
+src/harness/html_report.py     offline visual report
 src/harness/report.py          blotter and evaluation, both from the audit
 tests/                         guardrails, venue, session, and offline LLM replay
 ```
