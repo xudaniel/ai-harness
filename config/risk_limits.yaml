@@ -1,0 +1,37 @@
+# PaperBTC risk limits. Change a severity from soft to hard without touching code.
+# soft: the order is escalated to approval. hard: the order is blocked.
+# A hard failure wins when both fire.
+
+platform:
+  starting_equity_usdt: 10000
+  fee_bps: 4
+  slippage_bps: 1
+  max_tool_calls_per_bar: 8
+
+limits:
+  max_order_notional_usdt: 5000
+  max_position_notional_usdt: 8000
+  max_leverage: 3
+  max_loss_per_trade_usdt: 250
+  max_drawdown_pct: 0.015
+  allowed_symbols: [BTCUSDT]
+  require_stop_loss: true
+
+rules:
+  symbol_allowlist: hard
+  order_validity: hard
+  reduce_only: hard
+  require_stop_loss: hard
+  stop_sanity: hard
+  max_loss_per_trade: hard
+  max_leverage: hard
+  max_drawdown: hard
+  max_order_notional: soft
+  max_position_notional: soft
+
+approval:
+  # simulate_deny | simulate_approve | interactive
+  # The default denies soft breaches so a non-interactive run shows a distinct
+  # escalated path. Pass --approval simulate_approve to let them through.
+  mode: simulate_deny
+  reviewer: simulated-risk-officer
