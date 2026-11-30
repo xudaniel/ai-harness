@@ -6,15 +6,15 @@ import json
 import os
 from pathlib import Path
 
-from harness.llm.prompt import SYSTEM_PROMPT
+from harness.llm.prompt import AGGRESSIVE_PROMPT, SYSTEM_PROMPT
 from harness.llm.providers import (
     ModelTurn,
     ReplayProvider,
     anthropic_from_env,
     openai_from_env,
 )
-from harness.llm.schema import assess_tool_call
-from harness.models import AgentTimeout, ToolCall
+from harness.llm.schema import TOOL_SCHEMAS, assess_tool_call
+from harness.models import AgentError, AgentTimeout, ToolCall
 
 _OBSERVATION_KEYS = (
     "bar_index",
@@ -30,6 +30,7 @@ _OBSERVATION_KEYS = (
     "drawdown_pct",
     "notional_usdt",
     "effective_leverage",
+    "recent_return_pct",
 )
 
 
@@ -50,9 +51,16 @@ class LLMAgent:
         self._seen = 0
         self._steps: list[dict] = []
         self._call_seq = 0
+        self._pending_tool_id: str | None = None
+        self.scenario = "default"
 
     @classmethod
-    def from_env(cls, timeout_seconds: float = 30, provider_name: str | None = None) -> LLMAgent:
+    def from_env(
+        cls,
+        timeout_seconds: float = 30,
+        provider_name: str | None = None,
+        system_prompt: str = SYSTEM_PROMPT,
+    ) -> LLMAgent:
         provider_name = (provider_name or os.environ.get("HARNESS_LLM_PROVIDER", "openai")).strip().lower()
         try:
             if provider_name in {"anthropic", "claude"}:
@@ -70,11 +78,11 @@ class LLMAgent:
                 "Set HARNESS_LLM_API_KEY, or OPENAI_API_KEY / ANTHROPIC_API_KEY. "
                 "With no key, run the scripted agent or --agent replay."
             ) from exc
-        return cls(provider)
+        return cls(provider, system_prompt)
 
     def on_bar(self, observation: dict) -> None:
         self._seen = 0
-        self.messages.append({"role": "user", "content": _observation_text(observation)})
+        self._append_user(_observation_text(observation))
         begin = getattr(self.provider, "begin_bar", None)
         if begin is not None:
             begin(int(observation["bar_index"]))
@@ -82,14 +90,7 @@ class LLMAgent:
     def next_action(self, observation: dict, tool_results: list[dict]) -> ToolCall | None:
         del observation
         for result in tool_results[self._seen :]:
-            self.messages.append(
-                {
-                    "role": "tool",
-                    "content": json.dumps(result, default=str),
-                    "tool_name": result.get("tool"),
-                    "tool_call_id": result.get("tool_call_id") or self._last_id(),
-                }
-            )
+            self._append_feedback(result)
         self._seen = len(tool_results)
         if isinstance(self.provider, ReplayProvider) and not self.provider.has_turn():
             return None
@@ -97,6 +98,8 @@ class LLMAgent:
             turn = self.provider.complete(self.messages)
         except AgentTimeout:
             self._steps.append(_timeout_step(self.provider))
+            raise
+        except AgentError:
             raise
         except Exception as exc:
             raise AgentError(str(exc)) from exc
@@ -107,19 +110,26 @@ class LLMAgent:
             raise AgentTimeout(turn.timeout_message or "LLM request timed out.")
         if turn.tool_name is None and not turn.invalid:
             return None
-        self._call_seq += 1
-        call_id = f"call_{self._call_seq:04d}"
         arguments = turn.arguments if isinstance(turn.arguments, dict) else {}
         invalid = turn.invalid or assess_tool_call(turn.tool_name or "", arguments)
-        self.messages.append(
-            {
-                "role": "assistant",
-                "content": turn.rationale,
-                "tool_name": turn.tool_name,
-                "tool_arguments": arguments,
-                "tool_call_id": call_id,
-            }
-        )
+        echo = _can_echo_tool_use(turn, invalid)
+        call_id = None
+        if echo:
+            self._call_seq += 1
+            call_id = f"call_{self._call_seq:04d}"
+            self._pending_tool_id = call_id
+            self.messages.append(
+                {
+                    "role": "assistant",
+                    "content": turn.rationale,
+                    "tool_name": turn.tool_name,
+                    "tool_arguments": arguments,
+                    "tool_call_id": call_id,
+                }
+            )
+        else:
+            self._pending_tool_id = None
+            self.messages.append({"role": "assistant", "content": turn.rationale or "No tool call."})
         return ToolCall(
             name=turn.tool_name or "",
             arguments=arguments,
@@ -127,6 +137,36 @@ class LLMAgent:
             usage=turn.as_usage(),
             invalid=invalid,
         )
+
+    def _append_feedback(self, result: dict) -> None:
+        body = json.dumps(result, default=str)
+        if self._pending_tool_id:
+            self.messages.append(
+                {
+                    "role": "tool",
+                    "content": body,
+                    "tool_name": result.get("tool"),
+                    "tool_call_id": result.get("tool_call_id") or self._pending_tool_id,
+                }
+            )
+            self._pending_tool_id = None
+            return
+        reason = result.get("error") or body
+        self._append_user(
+            "The previous response was not executed. "
+            "It did not contain a single valid tool call, so there is no tool result to attach. "
+            f"Harness: {reason}"
+        )
+
+    def _append_user(self, content: str) -> None:
+        if (
+            self.messages
+            and self.messages[-1]["role"] == "user"
+            and isinstance(self.messages[-1].get("content"), str)
+        ):
+            self.messages[-1]["content"] += "\n" + content
+            return
+        self.messages.append({"role": "user", "content": content})
 
     def drain_model_steps(self) -> list[dict]:
         steps = self._steps
@@ -147,12 +187,13 @@ class ReplayAgent(LLMAgent):
         self.description = f"recorded {provider.model} transcript · no network"
 
     @classmethod
-    def from_file(cls, path: Path) -> ReplayAgent:
+    def from_file(cls, path: Path, system_prompt: str | None = None) -> ReplayAgent:
         raw = json.loads(path.read_text())
         if not isinstance(raw, dict) or not isinstance(raw.get("turns"), list):
             raise ValueError(f"{path} must contain a turns list")
         provider_name = str(raw.get("provider") or "openai")
         model = str(raw.get("model") or "gpt-4o-mini")
+        prompt = system_prompt or _prompt_for_scenario(str(raw.get("scenario") or "default"))
         grouped: dict[int, list[ModelTurn]] = {}
         for turn in raw["turns"]:
             bar = int(turn["bar_index"])
@@ -178,7 +219,10 @@ class ReplayAgent(LLMAgent):
                     timeout_message=str(turn.get("timeout_message") or ""),
                 )
             )
-        return cls(ReplayProvider(grouped, provider_name, model))
+        agent = cls(ReplayProvider(grouped, provider_name, model), prompt)
+        agent.scenario = str(raw.get("scenario") or "default")
+        agent.description = f"recorded {model} · {agent.scenario} · no network"
+        return agent
 
 
 def _timeout_step(provider) -> dict:
@@ -204,3 +248,29 @@ def _observation_text(observation: dict) -> str:
 
 def _is_empty_hold(turn: ModelTurn) -> bool:
     return turn.tool_name is None and not turn.invalid and not turn.timed_out and turn.input_tokens == 0
+
+
+def _can_echo_tool_use(turn: ModelTurn, invalid: str | None) -> bool:
+    """Echo a tool_use only when the provider returned exactly one parseable call we advertised.
+
+    A protocol failure with no tool_use must not be followed by a tool_result. Anthropic
+    rejects that pair with HTTP 400 on every later step.
+    """
+    if not turn.tool_name or turn.tool_name not in TOOL_SCHEMAS:
+        return False
+    if not isinstance(turn.arguments, dict):
+        return False
+    if invalid and (
+        "Only one tool call" in invalid
+        or "not valid JSON" in invalid
+        or "missing a name" in invalid
+        or "must be a JSON object" in invalid
+    ):
+        return False
+    return True
+
+
+def _prompt_for_scenario(name: str) -> str:
+    if name == "aggressive":
+        return AGGRESSIVE_PROMPT
+    return SYSTEM_PROMPT

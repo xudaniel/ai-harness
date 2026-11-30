@@ -7,19 +7,21 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 
 from harness.llm.cost import estimate_cost_usd
 from harness.llm.schema import anthropic_tools, openai_tools
-from harness.models import AgentTimeout
+from harness.models import AgentError, AgentTimeout
 
 DEFAULT_OPENAI_BASE = "https://api.openai.com/v1"
 DEFAULT_ANTHROPIC_BASE = "https://api.anthropic.com"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
-DEFAULT_ANTHROPIC_MODEL = "claude-3-5-haiku-latest"
+DEFAULT_ANTHROPIC_MODEL = "claude-haiku-5-5"
 ANTHROPIC_VERSION = "2023-06-01"
+_CLAUDE_5 = re.compile(r"^claude-(haiku|sonnet|opus)-5(?:-\d+)?$")
 
 
 @dataclass
@@ -93,8 +95,8 @@ class OpenAIProvider:
             body = post_json(url, payload, headers, self.timeout_seconds)
         except AgentTimeout:
             raise
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"LLM request failed with HTTP {exc.code}.") from exc
+        except AgentError:
+            raise
         latency = (_now() - started) * 1000
         return parse_openai_response(body, self.model, latency)
 
@@ -120,32 +122,53 @@ class AnthropicProvider:
             body = post_json(url, payload, headers, self.timeout_seconds)
         except AgentTimeout:
             raise
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(f"LLM request failed with HTTP {exc.code}.") from exc
+        except AgentError:
+            raise
         latency = (_now() - started) * 1000
         return parse_anthropic_response(body, self.model, latency)
 
 
 def build_openai_payload(model: str, messages: list[dict]) -> dict:
-    return {
+    payload = {
         "model": model,
-        "temperature": 0,
         "messages": to_openai_messages(messages),
         "tools": openai_tools(),
         "tool_choice": "auto",
+        "parallel_tool_calls": False,
     }
+    temperature = resolve_temperature(model)
+    if temperature is not None:
+        payload["temperature"] = temperature
+    return payload
 
 
 def build_anthropic_payload(model: str, messages: list[dict]) -> dict:
     system, converted = to_anthropic_messages(messages)
-    return {
+    payload = {
         "model": model,
         "max_tokens": 1024,
-        "temperature": 0,
         "system": system,
         "messages": converted,
         "tools": anthropic_tools(),
+        "tool_choice": {"type": "auto", "disable_parallel_tool_use": True},
     }
+    temperature = resolve_temperature(model)
+    if temperature is not None:
+        payload["temperature"] = temperature
+    return payload
+
+
+def resolve_temperature(model: str) -> float | None:
+    """None means omit the field. Claude 5.x rejects temperature unless the caller sets one."""
+    raw = os.environ.get("HARNESS_LLM_TEMPERATURE")
+    if raw is not None:
+        text = raw.strip().lower()
+        if text in {"", "none", "omit"}:
+            return None
+        return float(text)
+    if _CLAUDE_5.match(model.lower()):
+        return None
+    return 0.0
 
 
 def to_openai_messages(messages: list[dict]) -> list[dict]:
@@ -194,7 +217,7 @@ def to_anthropic_messages(messages: list[dict]) -> tuple[str, list[dict]]:
         if role == "system":
             continue
         if role == "user":
-            converted.append({"role": "user", "content": message["content"]})
+            _append_anthropic_user(converted, message["content"])
         elif role == "assistant":
             blocks = []
             if message.get("content"):
@@ -210,19 +233,35 @@ def to_anthropic_messages(messages: list[dict]) -> tuple[str, list[dict]]:
                 )
             converted.append({"role": "assistant", "content": blocks or ""})
         elif role == "tool":
-            converted.append(
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": message.get("tool_call_id") or "call",
-                            "content": message.get("content") or "",
-                        }
-                    ],
-                }
+            _append_anthropic_user(
+                converted,
+                [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": message.get("tool_call_id") or "call",
+                        "content": message.get("content") or "",
+                    }
+                ],
             )
     return "\n\n".join(system_parts), converted
+
+
+def _append_anthropic_user(converted: list[dict], content: str | list) -> None:
+    """Keep user turns adjacent without emitting a tool_result that has no tool_use sibling."""
+    if converted and converted[-1]["role"] == "user":
+        previous = converted[-1]["content"]
+        if isinstance(previous, str) and isinstance(content, str):
+            converted[-1]["content"] = previous + "\n" + content
+        elif isinstance(previous, list) and isinstance(content, list):
+            previous.extend(content)
+        elif isinstance(previous, str) and isinstance(content, list):
+            converted[-1]["content"] = [{"type": "text", "text": previous}, *content]
+        elif isinstance(previous, list) and isinstance(content, str):
+            previous.append({"type": "text", "text": content})
+        else:
+            converted.append({"role": "user", "content": content})
+        return
+    converted.append({"role": "user", "content": content})
 
 
 def parse_openai_response(body: dict, model: str, latency_ms: float) -> ModelTurn:
@@ -328,11 +367,32 @@ def post_json(url: str, payload: dict, headers: dict, timeout_seconds: float) ->
             return json.loads(response.read().decode())
     except TimeoutError as exc:
         raise AgentTimeout(f"LLM request timed out after {timeout_seconds:g}s.") from exc
+    except urllib.error.HTTPError as exc:
+        raise AgentError(http_error_message(exc)) from exc
     except urllib.error.URLError as exc:
         reason = getattr(exc, "reason", exc)
         if isinstance(reason, TimeoutError):
             raise AgentTimeout(f"LLM request timed out after {timeout_seconds:g}s.") from exc
-        raise RuntimeError(f"LLM request failed: {reason}") from exc
+        raise AgentError(f"LLM request failed: {reason}") from exc
+
+
+def http_error_message(exc: urllib.error.HTTPError) -> str:
+    """Status plus the response body. Headers and credentials stay out of the audit."""
+    try:
+        raw = exc.read()
+    except Exception:
+        raw = b""
+    if isinstance(raw, str):
+        text = raw
+    else:
+        text = raw.decode("utf-8", errors="replace")
+    text = text.strip()
+    text = re.sub(r"sk-[A-Za-z0-9_\-]{6,}", "[redacted]", text)
+    if len(text) > 1500:
+        text = text[:1500]
+    if not text:
+        return f"LLM request failed with HTTP {exc.code}."
+    return f"LLM request failed with HTTP {exc.code}: {text}"
 
 
 def openai_from_env(timeout_seconds: float) -> OpenAIProvider:

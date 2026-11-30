@@ -33,6 +33,7 @@ def run_session(
             "market_type": "usdt_margined_perpetual",
             "agent": agent.name,
             "agent_description": getattr(agent, "description", ""),
+            "scenario": getattr(agent, "scenario", "default"),
             "approval_mode": approval_mode,
             "reviewer": reviewer,
             "starting_equity_usdt": config.starting_equity_usdt,

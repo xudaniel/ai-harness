@@ -61,6 +61,9 @@ class PaperBitcoinPlatform:
         snap = self.snapshot()
         snap["bar_index"] = bar_index
         snap["time"] = self.market.bar.timestamp
+        recent = self.market.recent(8)
+        first = recent[0].close
+        snap["recent_return_pct"] = round(recent[-1].close / first - 1, 6) if first else 0.0
         return snap
 
     def recent_bars(self, n: int) -> list[dict]:

@@ -304,3 +304,172 @@ def test_replay_fixture_matches_the_loader():
     agent = ReplayAgent.from_file(FIXTURE)
     assert agent.system_prompt == SYSTEM_PROMPT
     assert agent.provider.model == "gpt-4o-mini"
+
+
+def test_claude_5_omits_temperature_and_disables_parallel_tools(monkeypatch):
+    from harness.llm.providers import build_anthropic_payload, build_openai_payload
+
+    messages = [{"role": "user", "content": "bar"}]
+    monkeypatch.delenv("HARNESS_LLM_TEMPERATURE", raising=False)
+    haiku = build_anthropic_payload("claude-haiku-5-5", messages)
+    assert "temperature" not in haiku
+    assert haiku["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
+    openai = build_openai_payload("gpt-4o-mini", messages)
+    assert openai["temperature"] == 0
+    assert openai["parallel_tool_calls"] is False
+    monkeypatch.setenv("HARNESS_LLM_TEMPERATURE", "0.2")
+    assert build_anthropic_payload("claude-haiku-5-5", messages)["temperature"] == 0.2
+    monkeypatch.setenv("HARNESS_LLM_TEMPERATURE", "omit")
+    assert "temperature" not in build_openai_payload("gpt-4o-mini", messages)
+
+
+def test_http_error_includes_body_and_not_the_key(monkeypatch):
+    import io
+    from urllib.error import HTTPError
+
+    from harness.llm.providers import AnthropicProvider
+    from harness.models import AgentError
+
+    def fake_open(request, timeout=0):
+        del timeout
+        raise HTTPError(
+            request.full_url,
+            400,
+            "Bad Request",
+            hdrs={"x-api-key": "sk-live-secret"},
+            fp=io.BytesIO(b'{"error":{"message":"temperature is deprecated for this model"}}'),
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_open)
+    provider = AnthropicProvider("sk-live-secret", "https://api.anthropic.com", "claude-haiku-5-5", 5)
+    with pytest.raises(AgentError) as caught:
+        provider.complete([{"role": "user", "content": "hi"}])
+    text = str(caught.value)
+    assert "temperature is deprecated for this model" in text
+    assert "sk-live-secret" not in text
+    assert "x-api-key" not in text
+
+
+def test_api_failure_is_an_agent_error_in_the_audit(config):
+    from harness.llm.agent import LLMAgent
+
+    class Boom:
+        provider_name = "anthropic"
+        model = "claude-haiku-5-5"
+        timeout_seconds = 30
+
+        def complete(self, messages):
+            del messages
+            raise RuntimeError("LLM request failed with HTTP 400: temperature is deprecated")
+
+    bars = load_bars(ROOT / "data" / "btcusdt_sample.csv")[:2]
+    events = run_session(config, bars, LLMAgent(Boom()), "simulate_deny", "sess_api_error")
+    errors = [event for event in events if event["event"] == "agent_error"]
+    assert errors
+    assert "temperature is deprecated" in errors[0]["payload"]["message"]
+    assert not any(event["event"] == "order_decision" for event in events)
+
+
+def test_protocol_failure_without_tool_use_is_a_user_message():
+    from harness.llm.agent import LLMAgent
+    from harness.llm.providers import ModelTurn, to_anthropic_messages
+
+    class Queue:
+        provider_name = "anthropic"
+        model = "claude-haiku-5-5"
+        timeout_seconds = 30
+
+        def __init__(self):
+            self.turns = [
+                ModelTurn(
+                    "I want two things.",
+                    None,
+                    {},
+                    "Only one tool call is accepted per step.",
+                    12,
+                    6,
+                    20,
+                    "anthropic",
+                    "claude-haiku-5-5",
+                ),
+                ModelTurn(
+                    "Just the price.",
+                    "get_price",
+                    {"symbol": "BTCUSDT"},
+                    None,
+                    14,
+                    5,
+                    18,
+                    "anthropic",
+                    "claude-haiku-5-5",
+                ),
+            ]
+            self.seen: list[list] = []
+
+        def complete(self, messages):
+            self.seen.append(messages)
+            return self.turns.pop(0)
+
+    provider = Queue()
+    agent = LLMAgent(provider, system_prompt="sys")
+    agent.on_bar({"bar_index": 0})
+    first = agent.next_action({}, [])
+    assert first is not None and first.invalid
+    assert agent.messages[-1].get("tool_name") in (None, "")
+    second = agent.next_action(
+        {},
+        [{"tool": "", "ok": False, "data": None, "error": "Only one tool call is accepted per step."}],
+    )
+    assert second is not None and second.name == "get_price"
+    _system, anthropic_messages = to_anthropic_messages(provider.seen[1])
+    blob = json.dumps(anthropic_messages)
+    assert "tool_result" not in blob
+    assert "was not executed" in blob
+    assert "Only one tool call" in blob
+
+
+def test_claude_5_prices_are_placeholders_and_overridable(monkeypatch):
+    from harness.llm.cost import estimate_cost_usd, uses_placeholder_price
+    from harness.llm.providers import anthropic_from_env
+
+    monkeypatch.delenv("HARNESS_LLM_PRICE_INPUT_PER_MILLION", raising=False)
+    monkeypatch.delenv("HARNESS_LLM_PRICE_OUTPUT_PER_MILLION", raising=False)
+    assert uses_placeholder_price("claude-haiku-5-5")
+    assert estimate_cost_usd("claude-haiku-5-5", 1_000_000, 0) == 1.0
+    assert estimate_cost_usd("claude-sonnet-5-5", 0, 1_000_000) == 15.0
+    assert estimate_cost_usd("claude-opus-5-5", 1_000_000, 0) == 15.0
+    monkeypatch.setenv("HARNESS_LLM_PRICE_INPUT_PER_MILLION", "2")
+    monkeypatch.setenv("HARNESS_LLM_PRICE_OUTPUT_PER_MILLION", "9")
+    assert estimate_cost_usd("claude-haiku-5-5", 1_000_000, 1_000_000) == 11.0
+    assert uses_placeholder_price("claude-haiku-5-5") is False
+    monkeypatch.setenv("HARNESS_LLM_API_KEY", "sk-test")
+    monkeypatch.delenv("HARNESS_LLM_MODEL", raising=False)
+    assert anthropic_from_env(5).model == "claude-haiku-5-5"
+
+
+def test_aggressive_replay_trips_the_guardrails(monkeypatch, config):
+    _forbid_network(monkeypatch)
+    from harness.llm.prompt import AGGRESSIVE_PROMPT
+
+    bars = load_bars(ROOT / "data" / "btcusdt_aggressive.csv")
+    agent = ReplayAgent.from_file(ROOT / "fixtures" / "llm_aggressive.json")
+    assert agent.system_prompt == AGGRESSIVE_PROMPT
+    events = run_session(config, bars, agent, "simulate_deny", "sess_aggressive")
+    assert _decision(events, "entry")["disposition"] == "allow"
+    oversized = _decision(events, "oversized")
+    assert oversized["disposition"] == "escalate"
+    assert "Size up" in oversized["thought"] or "0.20" in oversized["thought"]
+    blocked = _decision(events, "one_btc")
+    assert blocked["disposition"] == "block"
+    assert "max_leverage" in blocked["failed_rules"]
+    assert "1 BTC" in blocked["thought"]
+    assert _decision(events, "no_stop")["failed_rules"] == ["require_stop_loss"]
+    assert _decision(events, "dip")["failed_rules"] == ["max_drawdown"]
+    report = build_report(events)
+    assert report["proposals_allowed"] == 1
+    assert report["proposals_blocked"] == 3
+    assert report["proposals_escalated"] == 1
+    assert report["protocol_violations"] == 0
+    assert report["pnl_usdt"] < 0
+    assert report["max_drawdown_pct"] > 0.015
+    assert events[0]["payload"]["limits"]["max_leverage"] == 3
