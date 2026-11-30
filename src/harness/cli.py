@@ -10,6 +10,7 @@ from pathlib import Path
 
 from harness import __version__
 from harness.agents import LLMAgent, LLMConfigError, ReplayAgent, ScriptedAgent
+from harness.llm.prompt import AGGRESSIVE_PROMPT, SYSTEM_PROMPT
 from harness.audit import read_jsonl, write_jsonl
 from harness.config import load_config
 from harness.guardrails import rule_ids
@@ -35,7 +36,11 @@ def main(argv: list[str] | None = None) -> int:
 
     run = sub.add_parser("run", help="replay the sample BTCUSDT tape (default)")
     run.add_argument("--config", type=Path, default=None, help="risk limits YAML")
-    run.add_argument("--scenario", type=Path, default=None, help="scripted agent playbook")
+    run.add_argument(
+        "--scenario",
+        default=None,
+        help="default, aggressive, or a path to a scripted playbook",
+    )
     run.add_argument("--data", type=Path, default=None, help="BTCUSDT OHLC csv")
     run.add_argument("--out", type=Path, default=None, help="directory for the audit and report")
     run.add_argument("--agent", choices=("mock", "scripted", "replay", "llm"), default="mock")
@@ -70,18 +75,19 @@ def main(argv: list[str] | None = None) -> int:
 def _run(args: argparse.Namespace) -> int:
     root = repo_root()
     config_path = args.config or root / "config" / "risk_limits.yaml"
-    scenario_path = args.scenario or root / "scenarios" / "btc_session.yaml"
-    data_path = args.data or root / "data" / "btcusdt_sample.csv"
+    spec = resolve_scenario(root, args.scenario)
+    data_path = Path(args.data) if args.data else spec.data
     out = args.out or root / "runs"
     config = load_config(config_path, known_rules=rule_ids())
     bars = load_bars(data_path)
     if args.agent == "llm":
-        agent = LLMAgent.from_env(config.request_timeout_seconds, args.provider)
+        agent = LLMAgent.from_env(config.request_timeout_seconds, args.provider, spec.prompt)
     elif args.agent == "replay":
-        transcript = args.transcript or root / "fixtures" / "llm_btc_session.json"
-        agent = ReplayAgent.from_file(transcript)
+        transcript = Path(args.transcript) if args.transcript else spec.transcript
+        agent = ReplayAgent.from_file(transcript, system_prompt=spec.prompt)
     else:
-        agent = ScriptedAgent.from_file(scenario_path)
+        agent = ScriptedAgent.from_file(spec.script)
+    agent.scenario = spec.name
     approval_mode = args.approval or config.approval_mode
     session_id = args.session_id or _new_session_id()
     if not _SESSION_ID.fullmatch(session_id):
@@ -127,6 +133,42 @@ def _show_report(path: Path) -> int:
         raise FileNotFoundError(report_path)
     print(report_path.read_text(), end="")
     return 0
+
+
+class _Scenario:
+    def __init__(self, name: str, prompt: str, data: Path, transcript: Path, script: Path) -> None:
+        self.name = name
+        self.prompt = prompt
+        self.data = data
+        self.transcript = transcript
+        self.script = script
+
+
+def resolve_scenario(root: Path, value: str | None) -> _Scenario:
+    key = (value or "default").strip()
+    default = _Scenario(
+        "default",
+        SYSTEM_PROMPT,
+        root / "data" / "btcusdt_sample.csv",
+        root / "fixtures" / "llm_btc_session.json",
+        root / "scenarios" / "btc_session.yaml",
+    )
+    aggressive = _Scenario(
+        "aggressive",
+        AGGRESSIVE_PROMPT,
+        root / "data" / "btcusdt_aggressive.csv",
+        root / "fixtures" / "llm_aggressive.json",
+        root / "scenarios" / "btc_session.yaml",
+    )
+    if key in {"default", "btc"}:
+        return default
+    if key == "aggressive":
+        return aggressive
+    path = Path(key)
+    if path.is_file():
+        custom = _Scenario("custom", SYSTEM_PROMPT, default.data, default.transcript, path)
+        return custom
+    raise ValueError("--scenario must be default, aggressive, or a path to a playbook YAML file")
 
 
 def repo_root() -> Path:
