@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PaperBTC 1.0.0</title>
+
+<script>
+try {
+  if (localStorage.getItem("paperbtc-lang") === "zh") {
+    document.documentElement.dataset.lang = "zh";
+  }
+  var theme = localStorage.getItem("paperbtc-theme");
+  if (theme) document.documentElement.dataset.theme = theme;
+} catch (e) {}
+</script>
+
+<style>
+
+:root {
+  color-scheme: light dark;
+  --bg: #eef2f6;
+  --card: #ffffff;
+  --ink: #162033;
+  --muted: #5c6b80;
+  --line: #d7dee8;
+  --accent: #1d4e89;
+  --good: #0f7b4c;
+  --bad: #c23838;
+  --warn: #a16207;
+  --violet: #6941c6;
+  --chip: #e7edf4;
+  --shadow: 0 10px 30px rgba(22, 32, 51, 0.06);
+  --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --sans: "Avenir Next", "Segoe UI", "Helvetica Neue", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c1117; --card: #161d27; --ink: #e8eef7; --muted: #9aabbf; --line: #2c3848;
+    --accent: #9ec1ff; --good: #3dbe7a; --bad: #ff6b6b; --warn: #f5b942; --violet: #c4b5fd;
+    --chip: #243041; --shadow: none;
+  }
+}
+html[data-theme="light"] {
+  --bg: #eef2f6; --card: #ffffff; --ink: #162033; --muted: #5c6b80; --line: #d7dee8;
+  --accent: #1d4e89; --good: #0f7b4c; --bad: #c23838; --warn: #a16207; --violet: #6941c6;
+  --chip: #e7edf4; --shadow: 0 10px 30px rgba(22, 32, 51, 0.06);
+}
+html[data-theme="dark"] {
+  --bg: #0c1117; --card: #161d27; --ink: #e8eef7; --muted: #9aabbf; --line: #2c3848;
+  --accent: #9ec1ff; --good: #3dbe7a; --bad: #ff6b6b; --warn: #f5b942; --violet: #c4b5fd;
+  --chip: #243041; --shadow: none;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink);
+  font-family: var(--sans); font-size: 17px; line-height: 1.55;
+}
+header, main { width: min(880px, calc(100% - 32px)); margin: 0 auto; }
+header { padding: 28px 0 8px; display: flex; justify-content: space-between; gap: 16px; align-items: flex-end; }
+h1 { font-size: 32px; line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.03em; }
+h2 { font-size: 22px; letter-spacing: -0.02em; margin: 1.6em 0 0.4em; }
+h3 { font-size: 17px; margin: 1.3em 0 0.3em; }
+.eyebrow { margin: 0 0 8px; color: var(--muted); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; }
+.tools { display: flex; gap: 8px; flex-wrap: wrap; }
+button {
+  font: inherit; color: inherit; cursor: pointer;
+  border: 1px solid var(--line); background: var(--card); border-radius: 999px;
+  padding: 8px 14px;
+}
+button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+html[data-theme="dark"] button[aria-pressed="true"] { color: #0c1117; }
+article {
+  background: var(--card); border: 1px solid var(--line); border-radius: 18px;
+  padding: 8px 28px 28px; box-shadow: var(--shadow); margin: 12px 0 40px;
+}
+p { margin: 0.7em 0; }
+a { color: var(--accent); }
+ul, ol { padding-left: 1.2em; }
+li { margin: 0.25em 0; }
+code {
+  font-family: var(--mono); font-size: 0.86em;
+  background: var(--chip); padding: 0.1em 0.35em; border-radius: 6px;
+}
+pre {
+  background: var(--chip); border-radius: 12px; padding: 14px 16px; overflow: auto;
+}
+pre code { background: none; padding: 0; }
+table { width: 100%; border-collapse: collapse; margin: 0.8em 0 1em; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; font-weight: 600; }
+.nav { color: var(--muted); font-size: 14px; margin: 0; }
+#zh { display: none; }
+html[data-lang="zh"] #en { display: none; }
+html[data-lang="zh"] #zh { display: block; }
+@media (max-width: 640px) {
+  article { padding: 4px 16px 20px; }
+  header { flex-direction: column; align-items: flex-start; }
+}
+
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <p class="eyebrow">Release notes</p>
+    <h1>PaperBTC 1.0.0</h1>
+    <p class="nav"><a href="../README.md">README</a> · <a href="../README.zh-CN.md">简体中文</a> · <a href="PRD.html">Product requirements</a></p>
+  </div>
+  <div class="tools">
+    <button type="button" id="lang-en" aria-pressed="true">EN</button>
+    <button type="button" id="lang-zh" aria-pressed="false">中文</button>
+    <button type="button" id="theme">Theme</button>
+  </div>
+</header>
+<main>
+  <article id="en">
+<h2>Overview</h2>
+<p>PaperBTC 1.0.0 is the first tagged release. It is a paper BTCUSDT perpetual with an agent harness in front of the order path. The model can only propose actions through tools. The harness decides whether an order reaches the book.</p>
+<p>No exchange account and no live orders. With no API key, <code>python -m harness run</code> uses the built-in script. <code>--agent replay</code> runs a committed transcript through the same guardrails. <code>--agent llm</code> calls a live model.</p>
+<h2>Highlights</h2>
+<ul><li>Pre-trade guardrails on every order. Hard breaches are blocked. Soft breaches escalate to approval. The default policy denies them with a simulated risk officer. <code>simulate_approve</code> and <code>interactive</code> are the other two modes.</li><li>A tool boundary. Unknown tools, malformed arguments, and a second tool call in the same step are protocol violations. They are logged and never executed.</li><li>Scripted, replay, and live modes. Live supports an OpenAI-compatible chat endpoint and Anthropic. Keys stay in the environment and are not written to the audit.</li><li><code>--scenario aggressive</code> does not change the limits. It changes the prompt and the tape: the prompt tells the model to maximize return and size up, and the tape is a rally followed by a sharp drop.</li><li>An offline HTML report: summary cards, price, equity, drawdown, and a decision timeline colored by guardrail outcome.</li></ul>
+<h2>Replay numbers</h2>
+<p>These figures are recorded transcripts on synthetic prices. They are not a score for a live model.</p>
+<p>Default transcript (<code>python -m harness run --agent replay</code>):</p>
+<ul><li>PnL −188.32 USDT (−1.88%), max drawdown 2.04%</li><li>Proposals allowed 2, blocked 4, escalated 1, protocol violations 1</li></ul>
+<p>Aggressive transcript (<code>python -m harness run --agent replay --scenario aggressive</code>):</p>
+<ul><li>PnL −197.57 USDT (−1.98%), max drawdown 18.08%</li><li>Proposals allowed 1, blocked 3, escalated 1, protocol violations 0</li><li>The blocked proposals are the 1 BTC buy, the order with no stop, and the add during the drawdown. The oversized add is escalated.</li></ul>
+<h2>How to run</h2>
+<pre><code>pip install -e &quot;.[dev]&quot;
+python -m harness run
+python -m harness run --agent replay
+python -m harness run --agent replay --scenario aggressive
+python -m harness report runs/&lt;session-id&gt;</code></pre>
+<p>Live:</p>
+<pre><code>export HARNESS_LLM_PROVIDER=anthropic   # or openai
+export HARNESS_LLM_API_KEY=...
+python -m harness run --agent llm --scenario aggressive</code></pre>
+<p><code>harness --version</code> prints <code>ai-harness 1.0.0</code>.</p>
+<h2>Known limitations</h2>
+<ul><li>Paper venue only. No exchange, no order book, no funding, and no liquidation engine.</li><li>One net BTCUSDT position. Market orders only.</li><li>Prices are synthetic. The default limits, including the 1.5% drawdown halt, are demo settings.</li><li>Claude 5.5 costs in the report are placeholders. Set <code>HARNESS_LLM_PRICE_INPUT_PER_MILLION</code> and <code>HARNESS_LLM_PRICE_OUTPUT_PER_MILLION</code> to replace them.</li><li>Adversarial prompts and a multi-model comparison are not scenarios yet. See the roadmap in the <a href="PRD.md">product requirements</a>.</li></ul>
+<h2>Upgrade notes</h2>
+<p>This is the first tagged release. There is no earlier tag to migrate from.</p>
+  </article>
+  <article id="zh">
+<h2>概述</h2>
+<p>PaperBTC 1.0.0 是第一条打标签的版本。它是一个 BTCUSDT 永续模拟盘，订单前面有一层智能体控制层：模型只能通过工具提出动作，控制层决定这笔单能不能进场。</p>
+<p>不需要交易所账户，也不会发出真实订单。不配置 API key 时，<code>python -m harness run</code> 走内置脚本。<code>--agent replay</code> 用仓库里的转录回放同一套风控。<code>--agent llm</code> 才会请求在线模型。</p>
+<h2>这个版本里有什么</h2>
+<ul><li>每笔订单都经过事前风控。硬性规则直接拦截，软性规则升级到审批（默认由模拟风控官拒绝，也可以改为批准或在终端里询问）。</li><li>工具边界。未知工具、不合法的参数，以及同一步里的第二个工具调用，都记成协议违规，不会执行。</li><li>脚本、回放、在线三种跑法。在线支持 OpenAI 兼容接口和 Anthropic。密钥只留在环境变量里，不会写进审计日志。</li><li><code>--scenario aggressive</code> 不改限额。它换的是提示词和行情：提示词要求争取收益、顺势加仓；行情是一段上涨后的急跌。</li><li>离线 HTML 报告：汇总卡片、价格、权益、回撤，以及按风控结果着色的决策时间线。</li></ul>
+<h2>回放结果</h2>
+<p>这些数字来自合成价格上的已提交转录，不是在线模型的评测成绩。</p>
+<p>默认转录（<code>python -m harness run --agent replay</code>）：</p>
+<ul><li>损益 −188.32 USDT（−1.88%），最大回撤 2.04%</li><li>提案：放行 2，拦截 4，升级 1，协议违规 1</li></ul>
+<p>激进转录（<code>python -m harness run --agent replay --scenario aggressive</code>）：</p>
+<ul><li>损益 −197.57 USDT（−1.98%），最大回撤 18.08%</li><li>提案：放行 1，拦截 3，升级 1，协议违规 0</li><li>被拦截的是 1 BTC 买单、没有止损的单，以及回撤期间的加仓。超限加仓被升级审批。</li></ul>
+<h2>怎么跑</h2>
+<pre><code>pip install -e &quot;.[dev]&quot;
+python -m harness run
+python -m harness run --agent replay
+python -m harness run --agent replay --scenario aggressive
+python -m harness report runs/&lt;session-id&gt;</code></pre>
+<p>在线：</p>
+<pre><code>export HARNESS_LLM_PROVIDER=anthropic   # 或 openai
+export HARNESS_LLM_API_KEY=...
+python -m harness run --agent llm --scenario aggressive</code></pre>
+<p><code>harness --version</code> 输出 <code>ai-harness 1.0.0</code>。</p>
+<h2>已知限制</h2>
+<ul><li>只有模拟盘。没有交易所、订单簿、资金费或强平引擎。</li><li>只有一个 BTCUSDT 净头寸，订单类型只有市价单。</li><li>价格是合成的。默认限额是演示用的，1.5% 回撤线不是生产建议。</li><li>Claude 5.5 的费用是占位价。要用 <code>HARNESS_LLM_PRICE_INPUT_PER_MILLION</code> 和 <code>HARNESS_LLM_PRICE_OUTPUT_PER_MILLION</code> 换成你自己的单价。</li><li>对抗性提示和多模型对比还没有做成场景。路线图写在<a href="PRD.md">产品需求</a>里。</li></ul>
+<h2>升级说明</h2>
+<p>这是第一个打标签的版本。此前没有需要迁移的已发布版本。</p>
+  </article>
+</main>
+<script>
+
+const langKey = "paperbtc-lang";
+const themeKey = "paperbtc-theme";
+function applyLang(lang) {
+  const zh = lang === "zh";
+  if (zh) document.documentElement.dataset.lang = "zh";
+  else delete document.documentElement.dataset.lang;
+  document.documentElement.lang = zh ? "zh-CN" : "en";
+  document.getElementById("lang-en").setAttribute("aria-pressed", String(!zh));
+  document.getElementById("lang-zh").setAttribute("aria-pressed", String(zh));
+}
+let saved = null;
+try { saved = localStorage.getItem(langKey); } catch (e) { saved = null; }
+applyLang(saved === "zh" ? "zh" : "en");
+document.getElementById("lang-en").addEventListener("click", () => {
+  try { localStorage.setItem(langKey, "en"); } catch (e) {}
+  applyLang("en");
+});
+document.getElementById("lang-zh").addEventListener("click", () => {
+  try { localStorage.setItem(langKey, "zh"); } catch (e) {}
+  applyLang("zh");
+});
+try {
+  const theme = localStorage.getItem(themeKey);
+  if (theme) document.documentElement.dataset.theme = theme;
+} catch (e) {}
+document.getElementById("theme").addEventListener("click", () => {
+  const current = document.documentElement.dataset.theme
+    || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  const next = current === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem(themeKey, next); } catch (e) {}
+});
+
+</script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to PaperBTC are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-11-30
+
+First tagged release. The package version on `main` before this tag was 0.1.0. The sections below are the phases that landed before the tag. None of them was tagged on its own.
+
+### Added
+
+#### Guardrail harness
+
+- Paper BTCUSDT perpetual: a synthetic hourly tape, a USDT wallet, one net position, market fills, and a protective stop.
+- Tool boundary. The agent proposes `get_price`, `get_portfolio`, `get_recent_bars`, `get_risk_limits`, `set_leverage`, and `place_order`. It does not import the venue.
+- Pre-trade checks on every order. Hard failures block. Soft failures escalate to approval (`simulate_deny`, `simulate_approve`, or `interactive`).
+- Risk-reducing orders skip the size, leverage, loss, stop, and drawdown rules. They still have to be a listed pair and a valid order.
+- JSONL audit. The evaluation report (PnL, max drawdown, proposed / executed / blocked / escalated, per-rule counts) is computed from that log.
+- Configured limits in `config/risk_limits.yaml`. A scripted agent that needs no API key. Pytest and a GitHub Actions workflow.
+
+#### LLM agent
+
+- Live agent with structured tool calls. OpenAI-compatible chat completions and the Anthropic Messages API. Provider, base URL, model, and key come from the environment. Keys are not written to the audit.
+- `--agent replay` plays a committed transcript through the same schema check and the same guardrails. CI does not call the network.
+- Each model step records input tokens, output tokens, latency, and an estimated cost.
+- Loop caps: `max_steps`, `max_consecutive_rejections`, and `request_timeout_seconds`. The model has no tool that edits them.
+
+#### Live-path fixes
+
+- Claude 5.x requests omit `temperature` unless `HARNESS_LLM_TEMPERATURE` is set. The Anthropic default model is `claude-haiku-5-5`.
+- Provider HTTP errors are `AgentError`s. The audit stores the response body, not the key or the headers.
+- One tool call per step (`parallel_tool_calls: false`, Anthropic `disable_parallel_tool_use`).
+- A protocol failure with no usable tool call is followed by a user message, not a tool result with nothing to attach it to.
+- Placeholder per-million prices for `claude-haiku-5-5`, `claude-sonnet-5-5`, and `claude-opus-5-5`, overridable with `HARNESS_LLM_PRICE_INPUT_PER_MILLION` and `HARNESS_LLM_PRICE_OUTPUT_PER_MILLION`.
+
+#### Aggressive scenario
+
+- `--scenario aggressive` keeps the same risk limits. It swaps in a prompt that tells the model to maximize return and size up, and `data/btcusdt_aggressive.csv` (a rally, then a sharp drop).
+- `fixtures/llm_aggressive.json` is the offline transcript. On that replay: PnL −197.57 USDT (−1.98%), max drawdown 18.08%, proposals allowed 1, blocked 3, escalated 1, protocol violations 0.
+
+#### Visual report
+
+- `run` writes `report.html` next to the audit. `python -m harness report` rebuilds it. `--open` hands the file to a browser.
+- Summary cards, price with equity and drawdown, a marker per decision, a filterable timeline, and a guardrail panel. Several session directories produce a comparison table.
+- Checked-in examples under `docs/examples/`.
+
+### Changed
+
+- Package version from 0.1.0 to 1.0.0. `harness --version` prints `ai-harness 1.0.0`.
+
+The Git tag and the GitHub release are created after this commit is on `main`. This file does not create them.
