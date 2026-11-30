@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from harness.agents import LLMAgent, LLMConfigError, ScriptedAgent, _parse_json_object
+from harness.agents import LLMAgent, LLMConfigError, ScriptedAgent
 from harness.audit import read_jsonl, write_jsonl
 from harness.cli import main
 from harness.config import config_from_mapping
@@ -258,6 +258,3 @@ def test_llm_agent_requires_a_key(monkeypatch, tmp_path: Path):
     assert code == 2
 
 
-def test_llm_json_parser_accepts_a_fence():
-    parsed = _parse_json_object('```json\n{"thought": "look", "tool": null}\n```')
-    assert parsed["tool"] is None

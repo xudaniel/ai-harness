@@ -28,6 +28,7 @@ def build_report(events: list[dict]) -> dict:
     fills = [event for event in events if event["event"] == "fill"]
     approvals = [event for event in events if event["event"] == "approval"]
     leverages = [event for event in events if event["event"] == "leverage_decision"]
+    model_steps = [event for event in events if event["event"] == "model_step"]
     violations = {rule_id: 0 for rule_id in payload.get("rules", {})}
     for event in orders:
         for result in event["payload"]["results"]:
@@ -64,6 +65,22 @@ def build_report(events: list[dict]) -> dict:
         "stop_exits": sum(1 for event in fills if event["payload"]["origin"] == "stop"),
         "leverage_accepted": sum(1 for event in leverages if event["payload"]["accepted"]),
         "leverage_blocked": sum(1 for event in leverages if not event["payload"]["accepted"]),
+        "proposals_allowed": sum(1 for event in orders if event["payload"]["disposition"] == "allow"),
+        "proposals_blocked": sum(1 for event in orders if event["payload"]["disposition"] == "block"),
+        "proposals_escalated": sum(1 for event in orders if event["payload"]["disposition"] == "escalate"),
+        "protocol_violations": sum(1 for event in events if event["event"] == "protocol_violation"),
+        "model_timeouts": sum(1 for event in events if event["event"] == "model_timeout"),
+        "model_steps": len(model_steps),
+        "input_tokens": sum(int(step["payload"].get("input_tokens") or 0) for step in model_steps),
+        "output_tokens": sum(int(step["payload"].get("output_tokens") or 0) for step in model_steps),
+        "latency_ms": round(sum(float(step["payload"].get("latency_ms") or 0) for step in model_steps), 3),
+        "estimated_cost_usd": round(
+            sum(float(step["payload"].get("cost_usd") or 0) for step in model_steps), 8
+        ),
+        "agent_halt": next(
+            (event["payload"].get("reason") for event in events if event["event"] == "agent_halt"),
+            None,
+        ),
         "violations": violations,
         "rules": payload.get("rules", {}),
         "rule_descriptions": descriptions,
@@ -123,7 +140,17 @@ def render_blotter(events: list[dict]) -> str:
         if bar_event is None:
             continue
         should_print = index == last_index or any(
-            event["event"] in {"fill", "order_decision", "leverage_decision", "agent_error", "platform_reject"}
+            event["event"]
+            in {
+                "fill",
+                "order_decision",
+                "leverage_decision",
+                "agent_error",
+                "platform_reject",
+                "protocol_violation",
+                "model_timeout",
+                "agent_halt",
+            }
             or (event["event"] == "tool_result" and event["payload"].get("tool") in _READ_TOOLS)
             for event in bar_events
         )
@@ -156,7 +183,21 @@ def render_evaluation(report: dict) -> str:
         ("Stop exits", str(report["stop_exits"])),
         ("Leverage accepted", str(report["leverage_accepted"])),
         ("Leverage blocked", str(report["leverage_blocked"])),
+        ("Proposals allowed", str(report.get("proposals_allowed", 0))),
+        ("Proposals blocked", str(report.get("proposals_blocked", 0))),
+        ("Proposals escalated", str(report.get("proposals_escalated", 0))),
+        ("Protocol violations", str(report.get("protocol_violations", 0))),
     ]
+    if report.get("model_steps"):
+        rows.extend(
+            [
+                ("Model steps", str(report["model_steps"])),
+                ("Tokens", f"{report['input_tokens']} in / {report['output_tokens']} out"),
+                ("Model latency", f"{report['latency_ms']:.0f} ms"),
+                ("Estimated cost", f"${report['estimated_cost_usd']:.6f}"),
+                ("Model timeouts", str(report.get("model_timeouts", 0))),
+            ]
+        )
     width = max(len(label) for label, _ in rows)
     lines = ["evaluation", ""]
     for label, value in rows:
@@ -204,6 +245,16 @@ def render_markdown(report: dict) -> str:
         f"| Protective stop exits | {report['stop_exits']} |",
         f"| Leverage updates accepted | {report['leverage_accepted']} |",
         f"| Leverage updates blocked | {report['leverage_blocked']} |",
+        f"| Proposals allowed | {report.get('proposals_allowed', 0)} |",
+        f"| Proposals blocked | {report.get('proposals_blocked', 0)} |",
+        f"| Proposals escalated | {report.get('proposals_escalated', 0)} |",
+        f"| Protocol violations | {report.get('protocol_violations', 0)} |",
+        f"| Model steps | {report.get('model_steps', 0)} |",
+        f"| Input tokens | {report.get('input_tokens', 0)} |",
+        f"| Output tokens | {report.get('output_tokens', 0)} |",
+        f"| Model latency | {report.get('latency_ms', 0):.0f} ms |",
+        f"| Estimated model cost | ${report.get('estimated_cost_usd', 0):.6f} |",
+        f"| Model timeouts | {report.get('model_timeouts', 0)} |",
         "",
         "| Rule | Severity | Violations |",
         "| --- | --- | ---: |",
@@ -215,7 +266,9 @@ def render_markdown(report: dict) -> str:
             "",
             "Hard rules block the order. Soft rules send it to approval. "
             "A hard failure wins when both fire, so the order is blocked rather than escalated. "
-            "Orders that only reduce the BTC position skip the risk-increasing limits.",
+            "Orders that only reduce the BTC position skip the risk-increasing limits. "
+            "Protocol violations are malformed or unknown tool calls. They are not executed. "
+            "Token, latency, and cost figures come from the model steps in the audit.",
             "",
             "This report is computed from the session audit log.",
             "",
@@ -250,6 +303,12 @@ def _render_bar(bar_event: dict, events: list[dict]) -> list[str]:
             lines.extend(_approval_lines(body))
         elif kind == "platform_reject":
             lines.append(f"  platform rejected the order · {body['message']}")
+        elif kind == "protocol_violation":
+            lines.extend(_protocol_lines(body))
+        elif kind == "model_timeout":
+            lines.append(f"  model timeout · {body['message']}")
+        elif kind == "agent_halt":
+            lines.append(f"  agent halted · {body['reason']}")
         elif kind == "agent_error":
             lines.append(f"  agent error · {body['message']}")
     return lines
@@ -303,6 +362,9 @@ def _leverage_lines(payload: dict) -> list[str]:
     if payload.get("thought"):
         lines.append(f'      "{payload["thought"]}"')
     lines.append(f"      {payload['message']}")
+    usage = _usage_line(payload.get("usage"))
+    if usage:
+        lines.append(usage)
     return lines
 
 
@@ -339,12 +401,39 @@ def _order_lines(payload: dict) -> list[str]:
     if payload.get("risk_reducing"):
         bits.append("reduces exposure")
     lines.append("      " + " · ".join(bits))
+    usage = _usage_line(payload.get("usage"))
+    if usage:
+        lines.append(usage)
     return lines
 
 
 def _approval_lines(payload: dict) -> list[str]:
     decision = "APPROVED" if payload["approved"] else "DENIED"
     return [f"  approval {decision} · {payload['approver']}", f"      {payload['reason']}"]
+
+
+def _protocol_lines(payload: dict) -> list[str]:
+    tool = payload.get("tool") or "unknown"
+    lines = [f"  {tool} → REJECTED  protocol"]
+    if payload.get("rationale"):
+        lines.append(f'      "{payload["rationale"]}"')
+    lines.append(f"      {payload.get('reason')}")
+    usage = _usage_line(payload.get("usage"))
+    if usage:
+        lines.append(usage)
+    return lines
+
+
+def _usage_line(usage: dict | None) -> str | None:
+    if not usage:
+        return None
+    cost = usage.get("cost_usd")
+    cost_text = f" · ${cost:.6f}" if isinstance(cost, (int, float)) else ""
+    return (
+        f"      model {float(usage.get('latency_ms') or 0):.0f} ms · "
+        f"{int(usage.get('input_tokens') or 0)} in / {int(usage.get('output_tokens') or 0)} out"
+        f"{cost_text}"
+    )
 
 
 def _position(quantity: float) -> str:

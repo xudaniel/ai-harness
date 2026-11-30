@@ -43,6 +43,9 @@ class SessionConfig:
     severities: dict[str, str]
     approval_mode: str
     reviewer: str
+    max_steps: int = 48
+    max_consecutive_rejections: int = 8
+    request_timeout_seconds: float = 30
 
     def as_dict(self) -> dict:
         return {
@@ -54,6 +57,11 @@ class SessionConfig:
             "rules": dict(self.severities),
             "approval_mode": self.approval_mode,
             "reviewer": self.reviewer,
+            "loop": {
+                "max_steps": self.max_steps,
+                "max_consecutive_rejections": self.max_consecutive_rejections,
+                "request_timeout_seconds": self.request_timeout_seconds,
+            },
         }
 
 
@@ -96,6 +104,9 @@ def config_from_mapping(raw: dict, known_rules: set[str] | None = None) -> Sessi
         allowed_symbols=tuple(str(symbol).upper() for symbol in symbols),
         require_stop_loss=bool(limits_raw.get("require_stop_loss", True)),
     )
+    loop = raw.get("loop") or {}
+    if not isinstance(loop, dict):
+        raise ValueError("loop must be a mapping")
     return SessionConfig(
         starting_equity_usdt=_positive(platform, "starting_equity_usdt"),
         fee_bps=_non_negative(platform, "fee_bps"),
@@ -105,6 +116,9 @@ def config_from_mapping(raw: dict, known_rules: set[str] | None = None) -> Sessi
         severities=severities,
         approval_mode=mode,
         reviewer=str(approval.get("reviewer", "simulated-risk-officer")),
+        max_steps=int(loop.get("max_steps", 48)),
+        max_consecutive_rejections=int(loop.get("max_consecutive_rejections", 8)),
+        request_timeout_seconds=float(loop.get("request_timeout_seconds", 30)),
     )
 
 

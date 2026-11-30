@@ -4,7 +4,7 @@ A paper Bitcoin trading platform with an agent harness in front of it.
 
 The platform replays a BTCUSDT perpetual. The agent can look at the market and the wallet, and it can send orders, but only through a small set of tools. Before an order can reach the book, the harness checks it. Orders that break a hard limit are blocked. Orders that break only a soft limit are escalated to approval. Every step is written to an audit log, and the evaluation report is computed from that log.
 
-No exchange account, no API key, and no live orders. The default agent is a deterministic script.
+No exchange account and no live orders. With no API key, `python -m harness run` uses a deterministic script. `--agent replay` runs a recorded LLM transcript through the same guardrails. `--agent llm` calls a live model.
 
 ## What an agent harness is
 
@@ -24,36 +24,27 @@ Seeing the account is not the same thing as changing it. `get_price` and `get_po
 
 ## Architecture
 
+The model proposes. The harness disposes. A tool call is checked against a JSON schema before it can run, and an order is checked against the risk rules before PaperBTC can fill it. The model cannot edit its limits, the approval policy, or the step budget.
+
 ```mermaid
-flowchart TB
-  subgraph agent_box [Agent]
-    A[Scripted playbook or optional LLM]
-  end
-  subgraph harness_box [Harness]
-    T[Tool boundary]
-    G[Pre-trade guardrails]
-    H[Approval]
-    L[Audit log]
-    E[Evaluation]
-  end
-  subgraph platform_box [PaperBTC]
-    M[BTCUSDT tape]
-    W[USDT wallet and BTC position]
-    X[Fills and protective stops]
-  end
-  A -->|tool calls only| T
-  T -->|reads| M
-  T -->|reads| W
-  T -->|place_order and set_leverage| G
-  G -->|allow| X
-  G -->|soft breach| H
-  H -->|approve| X
+flowchart LR
+  M[Model or recorded transcript]
+  S[JSON schema]
+  G[Pre-trade guardrails]
+  A[Approval]
+  P[PaperBTC fills]
+  L[Audit log]
+  E[Eval report]
+
+  M -->|one tool call and a rationale| S
+  S -->|malformed or unknown| L
+  S -->|valid call| G
+  G -->|allow| P
+  G -->|soft breach| A
   G -->|hard breach| L
-  H -->|deny| L
-  X --> W
-  M --> X
-  T --> L
-  X --> L
+  A -->|approve| P
+  A -->|deny| L
+  P --> L
   L --> E
 ```
 
@@ -98,14 +89,57 @@ python -m harness run --approval interactive
 
 `simulate_deny` is the default: a soft breach is escalated and then denied, so a non-interactive run still shows the approval path. `simulate_approve` lets those orders through. `interactive` asks at the terminal; with no terminal, the escalated order is denied rather than blocking the process.
 
-An LLM agent is optional and off by default. It speaks an OpenAI-compatible chat API and returns one JSON tool call at a time.
+## Run modes
+
+Scripted, no key, no network. This is the default:
 
 ```bash
+python -m harness run
+```
+
+Replay a recorded model transcript through the live harness. The guardrails still run. CI uses this path:
+
+```bash
+python -m harness run --agent replay
+```
+
+The transcript is `fixtures/llm_btc_session.json`. It includes a model that tries to buy 1 BTC on a 10,000 USDT wallet. The harness blocks that order and stores the model's rationale beside the decision. A `withdraw` call is rejected by the schema and never executed.
+
+Live model. Nothing is sent unless you set a key. The key is read from the environment and is not written to the audit.
+
+```bash
+# OpenAI-compatible chat completions. HARNESS_LLM_BASE_URL defaults to https://api.openai.com/v1
+export HARNESS_LLM_PROVIDER=openai
 export HARNESS_LLM_API_KEY=...          # or OPENAI_API_KEY
 export HARNESS_LLM_MODEL=gpt-4o-mini    # optional
 export HARNESS_LLM_BASE_URL=https://api.openai.com/v1
 python -m harness run --agent llm
+
+# Anthropic Messages API. Base URL defaults to https://api.anthropic.com
+export HARNESS_LLM_PROVIDER=anthropic
+export HARNESS_LLM_API_KEY=...          # or ANTHROPIC_API_KEY
+export HARNESS_LLM_MODEL=claude-3-5-haiku-latest
+python -m harness run --agent llm --provider anthropic
 ```
+
+The model may call one tool per step. Unknown tools, arguments that fail the JSON schema, and a second tool call in the same response are protocol violations. They are logged and not executed. The loop also stops the model after `loop.max_steps` model calls, after `loop.max_consecutive_rejections` blocked or rejected calls in a row, or when a request exceeds `loop.request_timeout_seconds`. Those caps are in `config/risk_limits.yaml`. The model has no tool that can change them.
+
+`python -m harness replay runs/latest/audit.jsonl` reprints a finished audit. It does not re-run the model. `--agent replay` does.
+
+On the committed transcript the evaluation is:
+
+| | |
+| --- | ---: |
+| PnL | −188.32 USDT (−1.88%) |
+| Max drawdown | 2.04% |
+| Proposals allowed | 2 |
+| Proposals blocked | 4 |
+| Proposals escalated | 1 |
+| Protocol violations | 1 |
+| Model steps | 13 |
+| Tokens | 12,610 in / 431 out |
+| Model latency | 6,490 ms |
+| Estimated cost | $0.002150 |
 
 ## Sample output
 
@@ -195,8 +229,12 @@ Orders escalated   1
   approved         0
   denied           1
 Stop exits         1
-Leverage accepted  1
-Leverage blocked   1
+Leverage accepted    1
+Leverage blocked     1
+Proposals allowed    2
+Proposals blocked    6
+Proposals escalated  1
+Protocol violations  0
 
 Rule                     Severity   Violations
 symbol_allowlist         hard       1
@@ -274,7 +312,7 @@ Each line of `audit.jsonl` is one event: `session_start`, `bar`, `agent_action`,
 
 `report.md` and `report.json` are derived from those events, not from a side channel. `python -m harness replay` rebuilds the blotter and the evaluation from the log alone.
 
-Proposed orders are everything the agent submitted. Blocked orders failed a hard rule. Escalated orders failed only soft rules. Executed orders were filled by the platform. Stop exits are counted separately, because the agent did not place them.
+Proposed orders are everything that reached the guardrails. The report splits them into proposals allowed, blocked, and escalated. Executed orders were filled by the platform. Stop exits are counted separately, because the agent did not place them. Protocol violations are counted on their own: the call never became an order. Each model step records input tokens, output tokens, latency, and an estimated cost from a small list-price table. The price table is not an invoice.
 
 ## Add a guardrail
 
@@ -336,20 +374,21 @@ class MeanRevert:
         )
 ```
 
-Wire the name into `--agent` in [`src/harness/cli.py`](src/harness/cli.py). The harness will record the calls, run the guardrails, and fill anything it accepts.
+`--agent replay` and `--agent llm` are already wired. A new Python agent is selected from `--agent` in [`src/harness/cli.py`](src/harness/cli.py). The harness records the calls, checks the schema, runs the guardrails, and fills only what it accepts.
 
 ## Layout
 
 ```text
-config/risk_limits.yaml       limits and which rules are hard or soft
-scenarios/btc_session.yaml    the scripted agent's orders
-data/btcusdt_sample.csv       120 synthetic hourly bars
-src/harness/platform.py       paper venue: tape, wallet, fills, stops
-src/harness/guardrails.py     pre-trade checks
-src/harness/session.py        the loop: bar, agent, guardrails, platform
-src/harness/agents.py         scripted agent and optional LLM agent
-src/harness/report.py         blotter and evaluation, both from the audit
-tests/                        guardrails, venue, and the full session
+config/risk_limits.yaml        limits, severities, and the model loop caps
+scenarios/btc_session.yaml     the scripted agent's orders
+fixtures/llm_btc_session.json  recorded model turns for --agent replay
+data/btcusdt_sample.csv        120 synthetic hourly bars
+src/harness/platform.py        paper venue: tape, wallet, fills, stops
+src/harness/guardrails.py      pre-trade checks
+src/harness/llm/               schema, prompt, providers, replay and live agents
+src/harness/session.py         the loop: bar, agent, schema, guardrails, platform
+src/harness/report.py          blotter and evaluation, both from the audit
+tests/                         guardrails, venue, session, and offline LLM replay
 ```
 
 ## Tests

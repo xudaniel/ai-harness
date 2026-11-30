@@ -23,3 +23,5 @@ jobs:
           test -s /tmp/paperbtc-run/sess_ci/report.md
           test -s /tmp/paperbtc-run/sess_ci/report.json
           grep -q "BTCUSDT" /tmp/paperbtc-run/sess_ci/report.md
+          harness run --agent replay --out /tmp/paperbtc-replay --session-id sess_replay_ci
+          grep -q "Proposals blocked" /tmp/paperbtc-replay/sess_replay_ci/report.md
