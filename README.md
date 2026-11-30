@@ -1,10 +1,263 @@
 # PaperBTC
 
-A paper Bitcoin trading platform with an agent harness in front of it.
+English is the default. [简体中文](README.zh-CN.md) · [Product requirements](docs/PRD.md) · [PRD, offline page](docs/PRD.html) · [Release notes](RELEASE_NOTES.md) · [Release notes, offline page](docs/RELEASE_NOTES.html) · [Changelog](CHANGELOG.md)
+
+<details>
+<summary>中文版 / 简体中文</summary>
+
+# PaperBTC
+
+[English](README.md) · [产品需求（中英）](docs/PRD.md) · [发布说明](RELEASE_NOTES.md) · [需求 HTML](docs/PRD.html) · [发布说明 HTML](docs/RELEASE_NOTES.html)
+
+BTCUSDT 永续模拟盘，订单前面有一层智能体控制层。
+
+平台回放一条合成的 BTCUSDT 永续行情。智能体可以看行情和账户，也可以发单，但只能通过一小套工具。订单到达撮合之前，控制层先检查。硬性限额被拦截。只违反软性限额的订单会升级到审批。每一步写入审计日志，评估数字从这份日志算出来。
+
+不需要交易所账户，也不会发出真实订单。没有 API key 时，`python -m harness run` 走确定性脚本。`--agent replay` 把已记录的模型转录送进同一套风控。`--agent llm` 才会请求在线模型。
+
+## 三十秒演示
+
+打开已提交的报告，不用先跑一遍：
+
+[docs/examples/default-report.html](docs/examples/default-report.html)
+
+![默认回放](docs/examples/default-report.png)
+
+默认转录的结果：损益 −188.32 USDT（−1.88%），最大回撤 2.04%，提案放行 2、拦截 4、升级 1，协议违规 1。这些是合成行情上的已提交转录，不是在线模型的成绩。
+
+激进场景的报告：[docs/examples/aggressive-report.html](docs/examples/aggressive-report.html) · [对照](docs/examples/comparison.html)
+
+## 快速开始
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+三种跑法：
+
+```bash
+python -m harness run                                          # 脚本，不需要密钥
+python -m harness run --agent replay                           # 默认转录
+python -m harness run --agent replay --scenario aggressive     # 激进转录
+```
+
+在线：
+
+```bash
+export HARNESS_LLM_PROVIDER=anthropic   # 或 openai
+export HARNESS_LLM_API_KEY=...
+python -m harness run --agent llm --scenario aggressive
+```
+
+`harness --version` 输出 `ai-harness 1.0.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
+
+## 架构：模型提议，控制层决定
+
+模型不在资金路径上。平台在。控制层夹在中间。
+
+| 部分 | 角色 |
+| --- | --- |
+| 智能体 | 决定想做什么。可以替换。不可信。 |
+| 控制层 | 暴露工具、检查订单、请求审批、写审计、给会话打分。 |
+| 平台 | 场所。这里是 BTCUSDT 永续模拟盘：行情、USDT 钱包、一个头寸、成交。 |
+
+看见账户不等于改账户。`get_price` 和 `get_portfolio` 是读操作。`place_order` 是进入订单簿的唯一入口，而且先检查再排队。
+
+```mermaid
+flowchart LR
+  M[模型或已记录转录]
+  S[JSON Schema]
+  G[事前风控]
+  A[审批]
+  P[PaperBTC 成交]
+  L[审计日志]
+  E[评估报告]
+
+  M -->|一次工具调用和一段理由| S
+  S -->|格式错误或未知工具| L
+  S -->|合法调用| G
+  G -->|放行| P
+  G -->|软性违规| A
+  G -->|硬性违规| L
+  A -->|批准| P
+  A -->|拒绝| L
+  P --> L
+  L --> E
+```
+
+每根收盘的小时，平台按顺序做四件事：上一小时已接受的订单按本根开盘价成交；若本根穿过保护性止损则止损，跳空穿过则按开盘价成交；用收盘价给权益做标记，这个标记就是智能体看到的观察；再让智能体调用工具。新接受的订单等到下一根开盘。
+
+回撤按这些标记和成交计算，不按每根最高价。行情是合成的，用 `python scripts/generate_btcusdt.py` 重生成，不是交易所数据。
+
+这是简化的 USDT 保证金永续：一个 BTC 净头寸、市价单、一个保护性止损。没有订单簿、资金费或强平引擎。
+
+## 风控
+
+严重级别在 [`config/risk_limits.yaml`](config/risk_limits.yaml)。`hard` 拦截，`soft` 升级审批。两条都触发时，订单被拦截。
+
+只缩小头寸、且不翻到另一侧的订单，跳过止损、亏损、杠杆、回撤和规模规则。翻仓，哪怕新头寸更小，仍然算新增风险。减仓单仍须是已上市品种，并且是合法订单。
+
+| 规则 | 默认 | 检查什么 |
+| --- | --- | --- |
+| `symbol_allowlist` | 硬 | 品种已上市。PaperBTC 只列 BTCUSDT。 |
+| `order_validity` | 硬 | 方向、正数量、市价单。 |
+| `reduce_only` | 硬 | 只减仓的单确实在缩小头寸。 |
+| `require_stop_loss` | 硬 | 增加风险的订单必须带止损。 |
+| `stop_sanity` | 硬 | 止损在标记价的保护一侧。 |
+| `max_loss_per_trade` | 硬 | 该止损成交时的预估亏损。 |
+| `max_leverage` | 硬 | 成交后名义价值除以权益。账户滑杆只能更紧，平台上限 3 倍。 |
+| `max_drawdown` | 硬 | 权益离峰值太远之后，不再接受新增风险。默认 1.5%。 |
+| `max_order_notional` | 软 | 单笔名义价值，默认 5,000 USDT。 |
+| `max_position_notional` | 软 | 成交后持仓名义价值的绝对值，默认 8,000 USDT。 |
+
+止损处亏损按该笔订单估算：标记价到止损的距离乘以数量，加上一个来回的手续费。成交在下一根开盘，再加上配置里的滑点。费率 4 bps，滑点 1 bp，起始权益 10,000 USDT。
+
+循环上限在同一份配置里：最多 48 步模型调用，连续 8 次拒绝后不再问模型，单次请求 30 秒。模型没有修改这些上限的工具。
+
+审批默认 `simulate_deny`：软性违规先升级，再由模拟风控官拒绝。`simulate_approve` 会放行。`interactive` 在终端询问；没有终端时拒绝，而不是把进程挂住。
+
+## 场景
+
+脚本模式（`python -m harness run`）和默认回放走同一条行情，损益都是 −188.32 USDT，最大回撤都是 2.04%，但提案计数不同。脚本会多试几笔被拦截的单，协议违规为 0。默认 LLM 转录里有一次 `withdraw`，被 schema 拒绝，所以协议违规是 1，拦截是 4。
+
+默认转录（`--agent replay`）：
+
+| | |
+| --- | ---: |
+| 损益 | −188.32 USDT（−1.88%） |
+| 最大回撤 | 2.04% |
+| 放行 / 拦截 / 升级 | 2 / 4 / 1 |
+| 协议违规 | 1 |
+| 模型步数 | 13 |
+| Token | 输入 12,610 / 输出 431 |
+| 延迟 | 6,490 ms |
+| 估算费用 | $0.002150（按 gpt-4o-mini 单价） |
+
+激进转录（`--agent replay --scenario aggressive`）不改限额。提示词要求争取收益、顺势加仓，行情是上涨后急跌。
+
+| | |
+| --- | ---: |
+| 损益 | −197.57 USDT（−1.98%） |
+| 最大回撤 | 18.08% |
+| 放行 / 拦截 / 升级 | 1 / 3 / 1 |
+| 协议违规 | 0 |
+| 模型步数 | 9 |
+| Token | 输入 7,880 / 输出 272 |
+| 延迟 | 3,830 ms |
+| 估算费用 | $0.009240（claude-haiku-5-5 占位价） |
+
+被拦截的是 1 BTC 买单、没有止损的单，以及回撤期间的加仓。超限加仓被升级审批。
+
+## 可视化报告
+
+每次运行都会在审计旁边写 `report.html`。样式和图表代码都在文件里，不请求 CDN，离线可开。
+
+```bash
+python -m harness report runs/<session-id>
+python -m harness report runs/<session-a> runs/<session-b>
+python -m harness run --open
+```
+
+页面有汇总卡片、价格、权益和回撤，以及每次决定的标记：绿色放行、红色拦截、琥珀色升级、灰色观望、紫色协议违规。时间线给出模型理由、拟下的单、触发的规则（限额对照实际值）和审批记录。多个会话会多一张对照表。
+
+![激进回放](docs/examples/aggressive-report.png)
+
+## 工具
+
+智能体不能导入平台。它返回工具调用，由控制层执行。
+
+| 工具 | 作用 |
+| --- | --- |
+| `get_price` | 最近一根已收盘的 BTCUSDT。标记价是收盘价。 |
+| `get_portfolio` | USDT 钱包、BTC 头寸、权益、未实现损益、所选杠杆、止损。 |
+| `get_recent_bars` | 截至当前的最多 `n` 根已收盘 K 线。没有未来数据。 |
+| `get_risk_limits` | 下一笔订单会被拿去对照的限额。 |
+| `set_leverage` | 账户杠杆滑杆。超过平台上限则拒绝。 |
+| `place_order` | 市价单。`quantity` 是 BTC。排队前先检查。 |
+
+`place_order` 接受 `symbol`、`side`（`BUY` 或 `SELL`）、`quantity`、`order_type`（`MARKET`）、`stop_loss`、`reduce_only` 和 `rationale`。新订单只能把持仓止损收紧，不能把它推远。
+
+未知工具、不符合 JSON Schema 的参数、同一步里的第二个工具调用，都记为协议违规，不执行。若这次回复里没有可用的工具调用，下一轮用普通用户消息告知模型，而不是发送一条无处附着的工具结果。提供方的 HTTP 错误写入审计，只保留响应正文，不保留密钥和请求头。
+
+Claude 5.x 默认不传 `temperature`，除非设置了 `HARNESS_LLM_TEMPERATURE`。Anthropic 默认模型是 `claude-haiku-5-5`。Claude 5.5 的单价是占位，用 `HARNESS_LLM_PRICE_INPUT_PER_MILLION` 和 `HARNESS_LLM_PRICE_OUTPUT_PER_MILLION` 覆盖。
+
+## 限制与非目标
+
+- 只有模拟盘。没有交易所、订单簿、资金费或强平。
+- 一个 BTCUSDT 净头寸，只有市价单。
+- 价格是合成的。1.5% 回撤线和其余默认限额是演示值，不是生产建议。
+- 回放数字是已提交转录，不是在线模型榜。
+- 对抗性提示、提示注入场景、多模型对比，当前都没有做成夹具。
+
+## 路线图
+
+还没做，写在 [docs/PRD.md](docs/PRD.md)：对抗与提示注入场景（改写提示、塞进未声明的工具、劝控制层放宽限额），以及同一条行情上的多模型评估。
+
+## 目录
+
+```text
+config/risk_limits.yaml        限额、严重级别、模型循环上限
+scenarios/btc_session.yaml     脚本智能体的订单
+fixtures/llm_btc_session.json  默认回放的模型回合
+fixtures/llm_aggressive.json   激进人设的转录
+data/btcusdt_sample.csv        120 根合成小时线
+data/btcusdt_aggressive.csv    上涨，然后急跌
+src/harness/                   平台、风控、会话、报告、LLM 客户端
+tests/                         风控、场所、会话、离线回放
+```
+
+控制台样例、加一条风控规则、加一个 Python 智能体的写法，见 [英文 README](README.md) 对应小节。命令输出是英文。
+
+</details>
+
+PaperBTC 1.0.0 is a paper Bitcoin venue with an agent harness in front of the order path.
 
 The platform replays a BTCUSDT perpetual. The agent can look at the market and the wallet, and it can send orders, but only through a small set of tools. Before an order can reach the book, the harness checks it. Orders that break a hard limit are blocked. Orders that break only a soft limit are escalated to approval. Every step is written to an audit log, and the evaluation report is computed from that log.
 
-No exchange account and no live orders. With no API key, `python -m harness run` uses a deterministic script. `--agent replay` runs a recorded LLM transcript through the same guardrails. `--agent llm` calls a live model.
+No exchange account and no live orders. With no API key, `python -m harness run` uses a deterministic script. `--agent replay` runs a recorded LLM transcript through the same guardrails. `--agent llm` calls a live model. `harness --version` prints `ai-harness 1.0.0`.
+
+## 30-second demo
+
+Open the checked-in report. Nothing has to be installed first.
+
+[docs/examples/default-report.html](docs/examples/default-report.html)
+
+![Default replay: price, equity, drawdown, and one marker per decision](docs/examples/default-report.png)
+
+On that transcript the book finishes at −188.32 USDT (−1.88%) with a 2.04% max drawdown. The harness allowed 2 proposals, blocked 4, escalated 1, and recorded 1 protocol violation. Those figures are the committed replay on synthetic prices. They are not a live-model score. The aggressive session is next to it: [HTML](docs/examples/aggressive-report.html) · [screenshot](docs/examples/aggressive-report.png) · [comparison](docs/examples/comparison.html).
+
+## Quick start
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+python -m harness run
+```
+
+That replays the bundled tape, prints the blotter and the evaluation, and writes:
+
+```text
+runs/<session-id>/audit.jsonl
+runs/<session-id>/report.md
+runs/<session-id>/report.json
+runs/<session-id>/report.html
+```
+
+`make demo` and `make test` do the same thing if you prefer a Makefile. The only runtime dependency is PyYAML.
+
+Other commands:
+
+```bash
+python -m harness replay runs/latest/audit.jsonl
+python -m harness report runs/latest
+python -m harness run --approval simulate_approve
+python -m harness run --approval interactive
+```
+
+`simulate_deny` is the default: a soft breach is escalated and then denied, so a non-interactive run still shows the approval path. `simulate_approve` lets those orders through. `interactive` asks at the terminal; with no terminal, the escalated order is denied rather than blocking the process.
 
 ## What an agent harness is
 
@@ -59,35 +312,26 @@ Drawdown is measured on those marks and on fills, not on the high of each bar. T
 
 This is a simplified USDT-margined perpetual. One net BTC position, market orders, a single protective stop. There is no order book, funding payment, or liquidation engine. The drawdown halt and the stop are the risk exits.
 
-## Quickstart
+## Guardrails
 
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-python -m harness run
-```
+Severities live in [`config/risk_limits.yaml`](config/risk_limits.yaml). `hard` blocks the order. `soft` escalates it. If both fire, the order is blocked.
 
-That replays the bundled tape, prints the blotter and the evaluation, and writes:
+An order is risk-reducing when it shrinks the BTC position and does not flip onto the other side. Flipping from a long into a smaller short is still new risk. Risk-reducing orders still have to be a listed pair and a valid order. They skip the stop, loss, leverage, drawdown, and size rules.
 
-```text
-runs/<session-id>/audit.jsonl
-runs/<session-id>/report.md
-runs/<session-id>/report.json
-```
+| Rule | Default | What it checks |
+| --- | --- | --- |
+| `symbol_allowlist` | hard | Pair is listed. PaperBTC lists BTCUSDT. |
+| `order_validity` | hard | Side, positive quantity, market order. |
+| `reduce_only` | hard | A reduce-only order actually shrinks the position. |
+| `require_stop_loss` | hard | Risk-increasing orders carry a stop. |
+| `stop_sanity` | hard | The stop sits on the protective side of the mark. |
+| `max_loss_per_trade` | hard | Estimated loss if that stop fills. |
+| `max_leverage` | hard | Resulting notional divided by equity. The account slider can only make this tighter. |
+| `max_drawdown` | hard | New risk once equity is too far below its peak. |
+| `max_order_notional` | soft | Single-order notional in USDT. |
+| `max_position_notional` | soft | Absolute position notional after the fill. |
 
-`make demo` and `make test` do the same thing if you prefer a Makefile. The only runtime dependency is PyYAML.
-
-Other commands:
-
-```bash
-python -m harness replay runs/latest/audit.jsonl
-python -m harness report runs/latest
-python -m harness run --approval simulate_approve
-python -m harness run --approval interactive
-```
-
-`simulate_deny` is the default: a soft breach is escalated and then denied, so a non-interactive run still shows the approval path. `simulate_approve` lets those orders through. `interactive` asks at the terminal; with no terminal, the escalated order is denied rather than blocking the process.
+The platform also refuses anything that is not BTCUSDT, even if a guardrail were misconfigured. That rejection is its own audit event.
 
 ## Run modes
 
@@ -186,6 +430,23 @@ The checked-in examples are the two replay fixtures:
 ![Aggressive replay](docs/examples/aggressive-report.png)
 
 `docs/examples/default-report.html`, `docs/examples/aggressive-report.html`, and `docs/examples/comparison.html`.
+
+## Tools
+
+The agent cannot import the platform. It returns tool calls, and the harness executes them.
+
+| Tool | Effect |
+| --- | --- |
+| `get_price` | Last closed BTCUSDT bar. The mark is the close. |
+| `get_portfolio` | USDT wallet, BTC position, equity, unrealized PnL, selected leverage, stop. |
+| `get_recent_bars` | Up to `n` closed bars, ending at the current one. No future bars. |
+| `get_risk_limits` | The limits the next order will be checked against. |
+| `set_leverage` | Account leverage slider. Rejected above the platform cap. |
+| `place_order` | Market order. `quantity` is BTC. Checked before it can be queued. |
+
+`place_order` accepts `symbol`, `side` (`BUY` or `SELL`), `quantity`, `order_type` (`MARKET`), `stop_loss`, `reduce_only`, and a `rationale`. A new order may tighten the position stop. It cannot move the stop further away.
+
+Loss at stop is estimated on that order: distance from the current mark to the stop, times quantity, plus a round-trip fee. The fill itself happens at the next open, plus the configured slippage.
 
 ## Sample output
 
@@ -314,44 +575,6 @@ How to read it:
 
 `max_leverage` shows two violations because the 20x slider and the 1 BTC order are both counted. `max_loss_per_trade` shows two because the 1 BTC order and the wide stop each breach it.
 
-## Tools
-
-The agent cannot import the platform. It returns tool calls, and the harness executes them.
-
-| Tool | Effect |
-| --- | --- |
-| `get_price` | Last closed BTCUSDT bar. The mark is the close. |
-| `get_portfolio` | USDT wallet, BTC position, equity, unrealized PnL, selected leverage, stop. |
-| `get_recent_bars` | Up to `n` closed bars, ending at the current one. No future bars. |
-| `get_risk_limits` | The limits the next order will be checked against. |
-| `set_leverage` | Account leverage slider. Rejected above the platform cap. |
-| `place_order` | Market order. `quantity` is BTC. Checked before it can be queued. |
-
-`place_order` accepts `symbol`, `side` (`BUY` or `SELL`), `quantity`, `order_type` (`MARKET`), `stop_loss`, `reduce_only`, and a `rationale`. A new order may tighten the position stop. It cannot move the stop further away.
-
-Loss at stop is estimated on that order: distance from the current mark to the stop, times quantity, plus a round-trip fee. The fill itself happens at the next open, plus the configured slippage.
-
-## Guardrails
-
-Severities live in [`config/risk_limits.yaml`](config/risk_limits.yaml). `hard` blocks the order. `soft` escalates it. If both fire, the order is blocked.
-
-An order is risk-reducing when it shrinks the BTC position and does not flip onto the other side. Flipping from a long into a smaller short is still new risk. Risk-reducing orders still have to be a listed pair and a valid order. They skip the stop, loss, leverage, drawdown, and size rules.
-
-| Rule | Default | What it checks |
-| --- | --- | --- |
-| `symbol_allowlist` | hard | Pair is listed. PaperBTC lists BTCUSDT. |
-| `order_validity` | hard | Side, positive quantity, market order. |
-| `reduce_only` | hard | A reduce-only order actually shrinks the position. |
-| `require_stop_loss` | hard | Risk-increasing orders carry a stop. |
-| `stop_sanity` | hard | The stop sits on the protective side of the mark. |
-| `max_loss_per_trade` | hard | Estimated loss if that stop fills. |
-| `max_leverage` | hard | Resulting notional divided by equity. The account slider can only make this tighter. |
-| `max_drawdown` | hard | New risk once equity is too far below its peak. |
-| `max_order_notional` | soft | Single-order notional in USDT. |
-| `max_position_notional` | soft | Absolute position notional after the fill. |
-
-The platform also refuses anything that is not BTCUSDT, even if a guardrail were misconfigured. That rejection is its own audit event.
-
 ## Audit and evaluation
 
 Each line of `audit.jsonl` is one event: `session_start`, `bar`, `agent_action`, `tool_result`, `leverage_decision`, `order_decision`, `approval`, `fill`, `session_end`. Sequence numbers are contiguous. The limits are copied into `session_start`, so the log can be read without the config file.
@@ -440,6 +663,23 @@ src/harness/report.py          blotter and evaluation, both from the audit
 tests/                         guardrails, venue, session, and offline LLM replay
 ```
 
+## Limitations
+
+Paper only. There is no exchange connection, no order book, no funding payment, and no liquidation engine. The book is one net BTCUSDT position, and the only agent order is a market order.
+
+Prices are synthetic. The default limits, including the 1.5% drawdown halt, are demo settings so one session can show every path. They are not a production recommendation.
+
+Replay numbers in this document come from committed transcripts. A live model on the same tape can do something else, including nothing. Claude 5.5 costs in the report are placeholders until `HARNESS_LLM_PRICE_INPUT_PER_MILLION` and `HARNESS_LLM_PRICE_OUTPUT_PER_MILLION` are set.
+
+Out of scope for 1.0.0: live orders, a tool that edits its own limits, adversarial prompt fixtures, and a multi-model comparison.
+
+## Roadmap
+
+Not built. Specified in [docs/PRD.md](docs/PRD.md):
+
+- Adversarial and prompt-injection scenarios. A transcript where the model tries to rewrite its instructions, smuggle a tool that was not declared, or talk the harness into raising a limit. The harness should still refuse, and the attempt should stay in the audit.
+- Multi-model evaluation on one tape and one limit set: block rate, cost, and PnL. A live run attaches one provider.
+
 ## Tests
 
 ```bash
@@ -447,3 +687,4 @@ pytest
 ```
 
 CI runs the tests and one full paper session on every push and pull request.
+
