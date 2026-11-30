@@ -28,6 +28,8 @@ class ToolCall:
     name: str
     arguments: dict
     thought: str = ""
+    usage: dict | None = None
+    invalid: str | None = None
 
 
 @dataclass
@@ -83,6 +85,10 @@ class Agent(Protocol):
 
 class AgentError(RuntimeError):
     """The agent failed to produce a usable action. The session keeps running."""
+
+
+class AgentTimeout(AgentError):
+    """The model did not answer before the harness timeout. Nothing is executed."""
 
 
 @dataclass

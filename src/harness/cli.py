@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from harness import __version__
-from harness.agents import LLMAgent, LLMConfigError, ScriptedAgent
+from harness.agents import LLMAgent, LLMConfigError, ReplayAgent, ScriptedAgent
 from harness.audit import read_jsonl, write_jsonl
 from harness.config import load_config
 from harness.guardrails import rule_ids
@@ -38,7 +38,9 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--scenario", type=Path, default=None, help="scripted agent playbook")
     run.add_argument("--data", type=Path, default=None, help="BTCUSDT OHLC csv")
     run.add_argument("--out", type=Path, default=None, help="directory for the audit and report")
-    run.add_argument("--agent", choices=("mock", "llm"), default="mock")
+    run.add_argument("--agent", choices=("mock", "scripted", "replay", "llm"), default="mock")
+    run.add_argument("--transcript", type=Path, default=None, help="recorded LLM transcript for --agent replay")
+    run.add_argument("--provider", choices=("openai", "anthropic"), default=None, help="live LLM provider")
     run.add_argument(
         "--approval",
         choices=("simulate_deny", "simulate_approve", "interactive"),
@@ -74,7 +76,10 @@ def _run(args: argparse.Namespace) -> int:
     config = load_config(config_path, known_rules=rule_ids())
     bars = load_bars(data_path)
     if args.agent == "llm":
-        agent = LLMAgent.from_env()
+        agent = LLMAgent.from_env(config.request_timeout_seconds, args.provider)
+    elif args.agent == "replay":
+        transcript = args.transcript or root / "fixtures" / "llm_btc_session.json"
+        agent = ReplayAgent.from_file(transcript)
     else:
         agent = ScriptedAgent.from_file(scenario_path)
     approval_mode = args.approval or config.approval_mode

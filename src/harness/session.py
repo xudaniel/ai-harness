@@ -6,7 +6,8 @@ from harness.account import combine_stop
 from harness.approval import decide
 from harness.config import SessionConfig
 from harness.guardrails import RiskContext, evaluate_leverage, evaluate_order, severities_for
-from harness.models import PAIR, Agent, AgentError, Bar, PendingOrder, Trace
+from harness.llm.schema import assess_tool_call
+from harness.models import PAIR, Agent, AgentError, AgentTimeout, Bar, PendingOrder, Trace
 from harness.platform import PaperBitcoinPlatform, PlatformReject
 from harness.tools import READ_TOOLS, TOOL_NAMES, execute_read, intent_payload, parse_leverage, parse_order
 
@@ -40,10 +41,19 @@ def run_session(
             "rules": severities,
             "fee_bps": config.fee_bps,
             "slippage_bps": config.slippage_bps,
+            "loop": {
+                "max_steps": config.max_steps,
+                "max_consecutive_rejections": config.max_consecutive_rejections,
+                "request_timeout_seconds": config.request_timeout_seconds,
+            },
+            "system_prompt": getattr(agent, "system_prompt", None),
         },
     )
     pending: list[PendingOrder] = []
     order_seq = 0
+    session_steps = 0
+    rejection_streak = 0
+    halt_reason: str | None = None
     for index, bar in enumerate(bars):
         platform.market.index = index
         for fill in platform.process_bar(pending):
@@ -51,6 +61,8 @@ def run_session(
         pending = []
         snap = platform.snapshot()
         trace.emit("bar", index, bar.timestamp, _bar_payload(bar, snap))
+        if halt_reason:
+            continue
         observation = platform.observation(index)
         try:
             agent.on_bar(observation)
@@ -60,14 +72,38 @@ def run_session(
         tool_results: list[dict] = []
         calls = 0
         while calls < config.max_tool_calls_per_bar:
+            if session_steps >= config.max_steps:
+                halt_reason = "max_steps"
+                break
+            if rejection_streak >= config.max_consecutive_rejections:
+                halt_reason = "max_consecutive_rejections"
+                break
             try:
                 action = agent.next_action(observation, tool_results)
+            except AgentTimeout as exc:
+                session_steps += _emit_model_steps(agent, trace, index, bar.timestamp)
+                trace.emit(
+                    "model_timeout",
+                    index,
+                    bar.timestamp,
+                    {"message": str(exc), "timeout_seconds": config.request_timeout_seconds},
+                )
+                rejection_streak += 1
+                break
             except AgentError as exc:
+                session_steps += _emit_model_steps(agent, trace, index, bar.timestamp)
                 trace.emit("agent_error", index, bar.timestamp, {"message": str(exc)})
                 break
+            session_steps += _emit_model_steps(agent, trace, index, bar.timestamp)
             if action is None:
                 break
             calls += 1
+            problem = action.invalid or assess_tool_call(action.name, action.arguments)
+            if problem:
+                result = _reject_protocol(action, problem, trace, index, bar.timestamp)
+                tool_results.append(result)
+                rejection_streak += 1
+                continue
             order_seq, queued, result = _dispatch(
                 action=action,
                 platform=platform,
@@ -83,8 +119,25 @@ def run_session(
             if queued is not None:
                 pending.append(queued)
             tool_results.append(result)
+            if _is_rejection(action.name, result):
+                rejection_streak += 1
+            else:
+                rejection_streak = 0
         else:
-            _note_unused_call(agent, observation, tool_results, trace, index, bar.timestamp, config)
+            if not halt_reason:
+                _note_unused_call(agent, observation, tool_results, trace, index, bar.timestamp, config)
+        if halt_reason:
+            trace.emit(
+                "agent_halt",
+                index,
+                bar.timestamp,
+                {
+                    "reason": halt_reason,
+                    "steps": session_steps,
+                    "consecutive_rejections": rejection_streak,
+                },
+            )
+            # Later bars take the halt_reason branch at the top and do not emit again.
     if pending:
         last = bars[-1]
         platform.market.index = len(bars) - 1
@@ -122,7 +175,12 @@ def _dispatch(
         "agent_action",
         index,
         time,
-        {"thought": action.thought, "tool": action.name, "arguments": action.arguments},
+        {
+            "thought": action.thought,
+            "tool": action.name,
+            "arguments": action.arguments,
+            "usage": action.usage,
+        },
     )
     if action.name in READ_TOOLS:
         result = execute_read(action.name, action.arguments, platform)
@@ -163,6 +221,7 @@ def _set_leverage(action, platform, config, trace, index, time) -> dict:
         "message": message,
         "thought": action.thought,
         "tag": str((action.arguments or {}).get("tag", "")),
+        "usage": action.usage,
     }
     trace.emit("leverage_decision", index, time, payload)
     result = {
@@ -220,6 +279,7 @@ def _place_order(
     decision_payload["intent"] = intent_payload(intent)
     decision_payload["stop_applied"] = stop_applied
     decision_payload["failed_rules"] = decision.failed_rules
+    decision_payload["usage"] = action.usage
     trace.emit("order_decision", index, time, decision_payload)
 
     approval = None
@@ -274,7 +334,53 @@ def _place_order(
     return order_seq, queued, result
 
 
+def _emit_model_steps(agent: Agent, trace: Trace, index: int, time: str) -> int:
+    drain = getattr(agent, "drain_model_steps", None)
+    if drain is None:
+        return 0
+    count = 0
+    for step in drain():
+        trace.emit("model_step", index, time, step)
+        count += 1
+    return count
+
+
+def _reject_protocol(action, problem: str, trace: Trace, index: int, time: str) -> dict:
+    trace.emit(
+        "protocol_violation",
+        index,
+        time,
+        {
+            "tool": action.name,
+            "arguments": action.arguments,
+            "rationale": action.thought,
+            "reason": problem,
+            "usage": action.usage,
+        },
+    )
+    result = {"tool": action.name or "unknown", "ok": False, "data": None, "error": problem}
+    trace.emit("tool_result", index, time, result)
+    return result
+
+
+def _is_rejection(name: str, result: dict) -> bool:
+    if name in READ_TOOLS:
+        return not result.get("ok")
+    data = result.get("data") or {}
+    if name == "place_order":
+        return data.get("status") in {"blocked", "denied", "platform_reject"}
+    return not result.get("ok")
+
+
 def _note_unused_call(agent, observation, tool_results, trace, index, time, config) -> None:
+    if getattr(agent, "drain_model_steps", None) is not None:
+        trace.emit(
+            "agent_error",
+            index,
+            time,
+            {"message": f"Stopped after {config.max_tool_calls_per_bar} tool calls on this bar."},
+        )
+        return
     try:
         extra = agent.next_action(observation, tool_results)
     except AgentError as exc:
