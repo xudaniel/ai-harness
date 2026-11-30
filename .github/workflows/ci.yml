@@ -1,0 +1,25 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Unit tests
+        run: pytest
+      - name: Paper session
+        run: |
+          harness run --out /tmp/paperbtc-run --session-id sess_ci
+          test -s /tmp/paperbtc-run/sess_ci/audit.jsonl
+          test -s /tmp/paperbtc-run/sess_ci/report.md
+          test -s /tmp/paperbtc-run/sess_ci/report.json
+          grep -q "BTCUSDT" /tmp/paperbtc-run/sess_ci/report.md

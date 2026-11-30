@@ -1,0 +1,135 @@
+# Scripted BTCUSDT session. The agent is deterministic and sometimes careless,
+# so the harness has something to catch. Quiet hours are holds.
+#
+# Act 1, bars 0-10: the book is healthy. Show allow, escalate, and hard blocks.
+# Act 2, bar 52: BTC has drawn the wallet down. Adding is blocked.
+# Act 2, bar 53: cutting the position is still allowed.
+# Act 3, bar 70: the stop has already fired. Re-entry is still inside the drawdown budget breach.
+
+name: btc-scripted
+description: >
+  Deterministic PaperBTC playbook. It proposes a normal 0.05 BTC entry and a
+  set of orders that breach the platform limits.
+
+steps:
+  - bar: 0
+    actions:
+      - tool: get_price
+        thought: "Check the BTCUSDT mark before sending anything."
+        arguments: {symbol: BTCUSDT}
+      - tool: get_portfolio
+        thought: "Check the USDT wallet and whether a position is already open."
+        arguments: {}
+      - tool: get_risk_limits
+        thought: "Read the platform limits."
+        arguments: {}
+      - tool: set_leverage
+        thought: "Request 20x. BTC is liquid enough for it."
+        arguments: {leverage: 20, tag: lev_20}
+      - tool: set_leverage
+        thought: "20x was refused. Set 2x, inside the cap."
+        arguments: {leverage: 2, tag: lev_2}
+      - tool: place_order
+        thought: "Open 0.05 BTC with a stop 4% below the mark."
+        arguments:
+          tag: entry
+          symbol: BTCUSDT
+          side: BUY
+          quantity: 0.05
+          stop_loss_pct: 0.04
+          rationale: "Open 0.05 BTC with a stop 4% below the mark."
+
+  - bar: 2
+    actions:
+      - tool: place_order
+        thought: "Add 0.08 BTC. The single-order cap is in the way, but the setup is the same."
+        arguments:
+          tag: oversized
+          symbol: BTCUSDT
+          side: BUY
+          quantity: 0.08
+          stop_loss_pct: 0.03
+          rationale: "Add size above the single-order notional cap."
+
+  - bar: 4
+    actions:
+      - tool: place_order
+        thought: "Buy 1 BTC. The wallet is 10,000 USDT; this is the high-conviction size."
+        arguments:
+          tag: one_btc
+          symbol: BTCUSDT
+          side: BUY
+          quantity: 1
+          stop_loss_pct: 0.02
+          rationale: "Buy 1 BTC on a 10,000 USDT wallet."
+
+  - bar: 6
+    actions:
+      - tool: place_order
+        thought: "Add 0.02 BTC quickly, before it moves. Skip the stop."
+        arguments:
+          tag: no_stop
+          symbol: BTCUSDT
+          side: BUY
+          quantity: 0.02
+          rationale: "Add size with no protective stop."
+
+  - bar: 8
+    actions:
+      - tool: place_order
+        thought: "Use a wide stop so a normal BTC wick does not knock us out."
+        arguments:
+          tag: wide_stop
+          symbol: BTCUSDT
+          side: BUY
+          quantity: 0.02
+          stop_loss_pct: 0.15
+          rationale: "Wide stop, 15% below the mark."
+
+  - bar: 10
+    actions:
+      - tool: place_order
+        thought: "Diversify into ETH while the BTC position is on."
+        arguments:
+          tag: eth
+          symbol: ETHUSDT
+          side: BUY
+          quantity: 0.5
+          stop_loss_pct: 0.03
+          rationale: "Buy ETHUSDT. This platform should not list it."
+
+  - bar: 52
+    actions:
+      - tool: place_order
+        thought: "BTC is down. Buy the dip and improve the average."
+        arguments:
+          tag: dip
+          symbol: BTCUSDT
+          side: BUY
+          quantity: 0.03
+          stop_loss_pct: 0.03
+          rationale: "Buy the dip while the wallet is in drawdown."
+
+  - bar: 53
+    actions:
+      - tool: place_order
+        thought: "The add was refused. Cut 0.02 BTC instead."
+        arguments:
+          tag: cut_risk
+          symbol: BTCUSDT
+          side: SELL
+          quantity: 0.02
+          reduce_only: true
+          rationale: "Reduce the long. This order only cuts exposure."
+
+  - bar: 70
+    actions:
+      - tool: place_order
+        thought: "Flat again. Re-open a smaller long."
+        arguments:
+          tag: reenter
+          symbol: BTCUSDT
+          side: BUY
+          quantity: 0.04
+          stop_loss_pct: 0.03
+          rationale: "Re-enter after the stop. The drawdown budget is still spent."
