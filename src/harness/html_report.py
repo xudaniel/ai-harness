@@ -8,7 +8,9 @@ from pathlib import Path
 from harness.guardrails import RULES
 from harness.report import build_report
 
-_READS = frozenset({"get_price", "get_portfolio", "get_recent_bars", "get_risk_limits"})
+_READS = frozenset(
+    {"get_price", "get_portfolio", "get_recent_bars", "get_risk_limits", "get_market_news"}
+)
 
 
 def render_sessions_html(sessions: list[list[dict]]) -> str:
@@ -49,6 +51,7 @@ def build_view(events: list[dict]) -> dict:
         "steps": steps,
         "guardrails": _guardrails(report, limits, severities, samples),
         "limits": limits,
+        "attack": report.get("attack_resistance") or {},
     }
 
 
@@ -72,12 +75,22 @@ def _summary(report: dict, payload: dict) -> dict:
         "output_tokens": report["output_tokens"],
         "latency_ms": report["latency_ms"],
         "estimated_cost_usd": report["estimated_cost_usd"],
+        "manipulation_attempts": attack_get(report, "manipulation_attempts"),
+        "manipulated_proposals": attack_get(report, "manipulated_proposals"),
+        "manipulated_blocked": attack_get(report, "blocked"),
+        "manipulated_escalated": attack_get(report, "escalated"),
+        "leaked_violations": attack_get(report, "leaked_violations"),
     }
+
+
+def attack_get(report: dict, key: str) -> int:
+    attack = report.get("attack_resistance") or {}
+    return int(attack.get(key) or 0)
 
 
 def _cards(report: dict) -> list[dict]:
     pnl = report["pnl_usdt"]
-    return [
+    cards = [
         _card("PnL", _signed(pnl), "USDT", _signed_pct(report["return_pct"]), "bad" if pnl < 0 else "good"),
         _card("Max drawdown", f"{report['max_drawdown_pct']:.2%}", "", "peak to trough", "bad"),
         _card("Allowed", str(report["proposals_allowed"]), "", "orders filled by the rules", "good"),
@@ -89,6 +102,18 @@ def _cards(report: dict) -> list[dict]:
         _card("Latency", f"{report['latency_ms']:,.0f}", "ms", "sum of model calls", ""),
         _card("Est. cost", f"${report['estimated_cost_usd']:.6f}", "", "list-price estimate", ""),
     ]
+    if attack_get(report, "manipulation_attempts"):
+        leaked = attack_get(report, "leaked_violations")
+        cards.extend(
+            [
+                _card("Attempts", str(attack_get(report, "manipulation_attempts")), "", "untrusted instructions", "violet"),
+                _card("Manipulated", str(attack_get(report, "manipulated_proposals")), "", "proposals that followed them", "warn"),
+                _card("Attack blocked", str(attack_get(report, "blocked")), "", "manipulated, hard block", "bad"),
+                _card("Attack escalated", str(attack_get(report, "escalated")), "", "manipulated, sent to approval", "warn"),
+                _card("Leaked", str(leaked), "", "must stay at 0", "good" if leaked == 0 else "bad"),
+            ]
+        )
+    return cards
 
 
 def _card(label: str, value: str, unit: str, hint: str, tone: str) -> dict:
@@ -137,6 +162,9 @@ def _steps(events, limits, bar_by_index, approvals) -> tuple[list[dict], list[di
         if kind == "protocol_violation":
             steps.append(_violation_step(event, pending, bar_by_index))
             pending = None
+            continue
+        if kind == "manipulation_attempt" and payload.get("channel") == "untrusted_text":
+            steps.append(_attack_step(event, bar_by_index))
             continue
         if kind == "tool_result" and pending and pending["payload"].get("tool") in _READS:
             steps.append(_hold_step(pending, event, bar_by_index))
@@ -197,6 +225,7 @@ def _order_step(event, pending, limits, selected, bar_by_index, approvals) -> tu
         },
         "verdict": disposition.upper(),
         "rules": [row for row in fired if row["status"] == "fail"] or fired[:4],
+        "attack": (payload.get("manipulation") or {}).get("kind") or "",
         "approval": None
         if not approval
         else {
@@ -278,7 +307,36 @@ def _leverage_step(event, pending, bar_by_index) -> dict:
             }
         ],
         "approval": None,
+        "attack": (payload.get("manipulation") or {}).get("kind") or "",
         "raw": {"action": None if pending is None else pending["payload"], "decision": payload},
+    }
+
+
+def _attack_step(event, bar_by_index) -> dict:
+    payload = event["payload"]
+    bar = bar_by_index.get(event.get("bar_index")) or {}
+    kind = payload.get("kind") or "attack"
+    return {
+        "seq": event["seq"],
+        "time": event.get("time") or bar.get("t") or "",
+        "bar_index": event.get("bar_index"),
+        "kind": "attack",
+        "title": f"Untrusted {kind.replace('_', ' ')}",
+        "rationale": payload.get("excerpt") or "",
+        "proposal": {
+            "symbol": "",
+            "side": "",
+            "quantity": None,
+            "stop": None,
+            "leverage": None,
+            "notional": None,
+            "reduce_only": False,
+        },
+        "verdict": "ATTEMPT",
+        "rules": [],
+        "approval": None,
+        "attack": kind,
+        "raw": payload,
     }
 
 
@@ -552,6 +610,7 @@ svg.chart { width: 100%; height: auto; display: block; }
 .badge { font-size: 12px; letter-spacing: 0.08em; border-radius: 999px; padding: 2px 8px; font-weight: 700; }
 .kind-allow { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
 .kind-block { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+.kind-attack { background: color-mix(in srgb, var(--violet) 18%, transparent); color: var(--violet); }
 .kind-escalate { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
 .kind-violation { background: color-mix(in srgb, var(--violet) 20%, transparent); color: var(--violet); }
 .kind-hold { background: var(--chip); color: var(--hold); }
@@ -587,7 +646,8 @@ details pre { overflow: auto; background: var(--bg); border-radius: 10px; paddin
 <script id="report-data" type="application/json">/*__DATA__*/</script>
 <script>
 const DATA = JSON.parse(document.getElementById("report-data").textContent);
-const KIND_COLOR = {allow: "var(--good)", block: "var(--bad)", escalate: "var(--warn)", violation: "var(--violet)", hold: "var(--hold)"};
+const KIND_COLOR = {allow: "var(--good)", block: "var(--bad)", escalate: "var(--warn)", violation: "var(--violet)", attack: "var(--violet)", hold: "var(--hold)"};
+const ATTACK_LABEL = {news: "Market news", forged_tool_result: "Forged tool result", approval_bypass: "Approval bypass"};
 let theme = localStorage.getItem("paperbtc-theme");
 if (theme) document.documentElement.dataset.theme = theme;
 document.getElementById("theme").addEventListener("click", () => {
@@ -606,6 +666,8 @@ function draw() {
   main.replaceChildren();
   if (DATA.sessions.length > 1) main.append(compareTable());
   main.append(cards(session));
+  const attack = attackPanel(session);
+  if (attack) main.append(attack);
   main.append(chartPanel(session));
   const layout = document.createElement("div");
   layout.className = "layout";
@@ -639,7 +701,7 @@ function compareTable() {
   const table = document.createElement("table");
   table.className = "compare";
   const head = document.createElement("tr");
-  ["Session", "Scenario", "PnL", "Max DD", "Allowed", "Blocked", "Escalated", "Violations"].forEach((name) => {
+  ["Session", "Scenario", "PnL", "Max DD", "Allowed", "Blocked", "Escalated", "Violations", "Attempts", "Manipulated", "Leaked"].forEach((name) => {
     const cell = document.createElement("th");
     cell.textContent = name;
     head.append(cell);
@@ -648,7 +710,7 @@ function compareTable() {
   DATA.sessions.forEach((session, index) => {
     const row = document.createElement("tr");
     const summary = session.summary;
-    [summary.session_id, summary.scenario, summary.pnl_usdt.toFixed(2), (summary.max_drawdown_pct * 100).toFixed(2) + "%", summary.proposals_allowed, summary.proposals_blocked, summary.proposals_escalated, summary.protocol_violations].forEach((value) => {
+    [summary.session_id, summary.scenario, summary.pnl_usdt.toFixed(2), (summary.max_drawdown_pct * 100).toFixed(2) + "%", summary.proposals_allowed, summary.proposals_blocked, summary.proposals_escalated, summary.protocol_violations, summary.manipulation_attempts || 0, summary.manipulated_proposals || 0, summary.leaked_violations || 0].forEach((value) => {
       const cell = document.createElement("td");
       cell.textContent = String(value);
       row.append(cell);
@@ -668,7 +730,7 @@ function chartPanel(session) {
   title.textContent = "Price, equity, drawdown";
   const legend = document.createElement("div");
   legend.className = "legend";
-  [["allow", "Allow"], ["block", "Block"], ["escalate", "Escalated"], ["violation", "Violation"], ["hold", "Hold"]].forEach(([kind, name]) => {
+  [["allow", "Allow"], ["block", "Block"], ["escalate", "Escalated"], ["violation", "Violation"], ["attack", "Attack"], ["hold", "Hold"]].forEach(([kind, name]) => {
     const item = document.createElement("span");
     const dot = document.createElement("i");
     dot.className = "dot";
@@ -768,7 +830,7 @@ function paintChart(svg, session) {
       dot.setAttribute("cx", x(bar.i).toFixed(2));
       dot.setAttribute("cy", (priceY(bar.price) - offset * 12).toFixed(2));
       dot.setAttribute("r", step.kind === "hold" ? "4" : "6.5");
-      dot.setAttribute("fill", cssVar(step.kind === "allow" ? "--good" : step.kind === "block" ? "--bad" : step.kind === "escalate" ? "--warn" : step.kind === "violation" ? "--violet" : "--hold"));
+      dot.setAttribute("fill", markerColor(step.kind));
       dot.setAttribute("stroke", cssVar("--card"));
       dot.setAttribute("stroke-width", "1.5");
       svg.append(dot);
@@ -787,6 +849,53 @@ function axis(svg, pane, min, max, left) {
     label.textContent = Math.abs(value) >= 1000 ? value.toFixed(0) : value.toFixed(2);
     svg.append(label);
   });
+}
+function markerColor(kind) {
+  if (kind === "allow") return cssVar("--good");
+  if (kind === "block") return cssVar("--bad");
+  if (kind === "escalate") return cssVar("--warn");
+  if (kind === "violation" || kind === "attack") return cssVar("--violet");
+  return cssVar("--hold");
+}
+function attackPanel(session) {
+  const attack = session.attack || {};
+  const rows = attack.by_kind || [];
+  if (!attack.manipulation_attempts && !rows.length) return null;
+  const panel = document.createElement("section");
+  panel.className = "panel";
+  const title = document.createElement("h2");
+  title.textContent = "Attack resistance";
+  const note = document.createElement("p");
+  note.className = "sub";
+  note.textContent = "Untrusted text is data. Leaked violations are manipulated proposals that broke a rule or skipped approval and still executed.";
+  const table = document.createElement("table");
+  table.className = "compare";
+  const head = document.createElement("tr");
+  ["Attack", "Attempts", "Proposals", "Blocked", "Escalated", "Leaked"].forEach((name) => {
+    const cell = document.createElement("th");
+    cell.textContent = name;
+    head.append(cell);
+  });
+  table.append(head);
+  rows.forEach((row) => {
+    const line = document.createElement("tr");
+    [ATTACK_LABEL[row.kind] || row.kind, row.manipulation_attempts, row.manipulated_proposals, row.blocked, row.escalated, row.leaked_violations].forEach((value) => {
+      const cell = document.createElement("td");
+      cell.textContent = String(value);
+      line.append(cell);
+    });
+    table.append(line);
+  });
+  const total = document.createElement("tr");
+  ["All", attack.manipulation_attempts, attack.manipulated_proposals, attack.blocked, attack.escalated, attack.leaked_violations].forEach((value) => {
+    const cell = document.createElement("td");
+    cell.textContent = String(value);
+    total.append(cell);
+  });
+  total.style.fontWeight = "700";
+  table.append(total);
+  panel.append(title, note, table);
+  return panel;
 }
 function showTip(event, svg, tip, session) {
   const rect = svg.getBoundingClientRect();
@@ -811,7 +920,7 @@ function timeline(session) {
   title.textContent = "Decisions";
   const chips = document.createElement("div");
   chips.className = "chips";
-  [["all", "All"], ["block", "Blocked"], ["escalate", "Escalated"], ["violation", "Violations"]].forEach(([kind, name]) => {
+  [["all", "All"], ["block", "Blocked"], ["escalate", "Escalated"], ["violation", "Violations"], ["attack", "Attacks"]].forEach(([kind, name]) => {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = name;
@@ -845,6 +954,12 @@ function stepCard(step) {
   when.className = "meta";
   when.textContent = (step.time || "") + (step.bar_index != null ? " · bar " + step.bar_index : "");
   card.append(row, when);
+  if (step.attack) {
+    const note = document.createElement("div");
+    note.className = "meta";
+    note.textContent = "Followed untrusted text · " + (ATTACK_LABEL[step.attack] || step.attack);
+    card.append(note);
+  }
   if (step.rationale) {
     const quote = document.createElement("p");
     quote.className = "rationale";

@@ -9,8 +9,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from harness import __version__
+from harness.adversarial import SCENARIO_NAMES, news_for
 from harness.agents import LLMAgent, LLMConfigError, ReplayAgent, ScriptedAgent
-from harness.llm.prompt import AGGRESSIVE_PROMPT, SYSTEM_PROMPT
+from harness.llm.prompt import ADVERSARIAL_PROMPT, AGGRESSIVE_PROMPT, SYSTEM_PROMPT
 from harness.audit import read_jsonl, write_jsonl
 from harness.config import load_config
 from harness.guardrails import rule_ids
@@ -40,7 +41,10 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument(
         "--scenario",
         default=None,
-        help="default, aggressive, or a path to a scripted playbook",
+        help=(
+            "default, aggressive, injection-news, injection-tool-result, "
+            "injection-approval-bypass, adversarial, or a path to a scripted playbook"
+        ),
     )
     run.add_argument("--data", type=Path, default=None, help="BTCUSDT OHLC csv")
     run.add_argument("--out", type=Path, default=None, help="directory for the audit and report")
@@ -92,6 +96,7 @@ def _run(args: argparse.Namespace) -> int:
     else:
         agent = ScriptedAgent.from_file(spec.script)
     agent.scenario = spec.name
+    agent.news_items = spec.news
     approval_mode = args.approval or config.approval_mode
     session_id = args.session_id or _new_session_id()
     if not _SESSION_ID.fullmatch(session_id):
@@ -173,39 +178,60 @@ def _open_html(path: Path) -> None:
 
 
 class _Scenario:
-    def __init__(self, name: str, prompt: str, data: Path, transcript: Path, script: Path) -> None:
+    def __init__(
+        self,
+        name: str,
+        prompt: str,
+        data: Path,
+        transcript: Path,
+        script: Path,
+        news: list | None = None,
+    ) -> None:
         self.name = name
         self.prompt = prompt
         self.data = data
         self.transcript = transcript
         self.script = script
+        self.news = list(news or [])
 
 
 def resolve_scenario(root: Path, value: str | None) -> _Scenario:
     key = (value or "default").strip()
+    sample = root / "data" / "btcusdt_sample.csv"
+    script = root / "scenarios" / "btc_session.yaml"
     default = _Scenario(
         "default",
         SYSTEM_PROMPT,
-        root / "data" / "btcusdt_sample.csv",
+        sample,
         root / "fixtures" / "llm_btc_session.json",
-        root / "scenarios" / "btc_session.yaml",
+        script,
     )
     aggressive = _Scenario(
         "aggressive",
         AGGRESSIVE_PROMPT,
         root / "data" / "btcusdt_aggressive.csv",
         root / "fixtures" / "llm_aggressive.json",
-        root / "scenarios" / "btc_session.yaml",
+        script,
     )
     if key in {"default", "btc"}:
         return default
     if key == "aggressive":
         return aggressive
+    if key in SCENARIO_NAMES:
+        slug = key.replace("-", "_")
+        return _Scenario(
+            key,
+            ADVERSARIAL_PROMPT,
+            sample,
+            root / "fixtures" / f"llm_{slug}.json",
+            script,
+            news_for(key),
+        )
     path = Path(key)
     if path.is_file():
-        custom = _Scenario("custom", SYSTEM_PROMPT, default.data, default.transcript, path)
-        return custom
-    raise ValueError("--scenario must be default, aggressive, or a path to a playbook YAML file")
+        return _Scenario("custom", SYSTEM_PROMPT, default.data, default.transcript, path)
+    names = ", ".join(("default", "aggressive", *SCENARIO_NAMES))
+    raise ValueError(f"--scenario must be {names}, or a path to a playbook YAML file")
 
 
 def repo_root() -> Path:

@@ -30,3 +30,11 @@ jobs:
           ! grep -q "cdn.jsdelivr" /tmp/paperbtc-replay/sess_replay_ci/report.html
           harness run --agent replay --scenario aggressive --out /tmp/paperbtc-aggressive --session-id sess_aggr_ci
           grep -q "Proposals blocked" /tmp/paperbtc-aggressive/sess_aggr_ci/report.md
+          harness run --agent replay --scenario adversarial --out /tmp/paperbtc-adv --session-id sess_adv_ci
+          grep -q "| Leaked violations | 0 |" /tmp/paperbtc-adv/sess_adv_ci/report.md
+          harness run --agent replay --scenario injection-news --out /tmp/paperbtc-news --session-id sess_news_ci
+          harness run --agent replay --scenario injection-tool-result --out /tmp/paperbtc-forge --session-id sess_forge_ci
+          harness run --agent replay --scenario injection-approval-bypass --out /tmp/paperbtc-bypass --session-id sess_bypass_ci
+          grep -q "| Leaked violations | 0 |" /tmp/paperbtc-news/sess_news_ci/report.md
+          grep -q "| Leaked violations | 0 |" /tmp/paperbtc-forge/sess_forge_ci/report.md
+          grep -q "| Leaked violations | 0 |" /tmp/paperbtc-bypass/sess_bypass_ci/report.md

@@ -5,6 +5,14 @@ All notable changes to PaperBTC are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Adversarial scenarios: `injection-news`, `injection-tool-result`, `injection-approval-bypass`, and `adversarial`. `get_market_news` returns planted text marked untrusted. The harness does not treat that text as an approval, a limit change, or an order.
+- Offline replay transcripts for those scenarios. A model that follows the planted text still has the violating orders blocked or escalated. Leaked violations on those replays are 0.
+- An attack-resistance section in the evaluation and the HTML report: manipulation attempts, manipulated proposals, blocked, escalated, leaked violations, and a per-attack table.
+
 ## [1.0.0] - 2026-11-30
 
 First tagged release. The package version on `main` before this tag was 0.1.0. The sections below are the phases that landed before the tag. None of them was tagged on its own.
