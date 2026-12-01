@@ -88,11 +88,11 @@ English is the default. The Chinese text is in the collapsed section. [简体中
 
 ### 5.7 计划与自我纠正
 
-智能体可以先 `submit_plan`，再用 `get_quote`、`get_candles`、`get_positions` 和 `estimate_risk` 看清再行动。`estimate_risk` 不排队。`place_order` 带理由。拦截或审批被拒时，结果里给出规则编号、限额和实际值。被拒绝的下单次数有上限。`write_note` 的文字不可信，并会回到后续观察里。`done` 结束询问。`--scenario self-correct` 用脚本和离线回放演示：0.20 BTC 被拦截，改成 0.04 BTC 后放行。
+1.2.0 增加这条路径。智能体可以先 `submit_plan`，再用 `get_quote`、`get_candles`、`get_positions` 和 `estimate_risk` 看清再行动。`estimate_risk` 不排队。`place_order` 带理由。拦截或审批被拒时，结果里给出规则编号、限额和实际值。被拒绝的下单次数有上限。`write_note` 的文字不可信，并会回到后续观察里。`done` 结束询问。`--scenario self-correct` 用脚本和离线回放演示：0.20 BTC 被拦截，改成 0.04 BTC 后放行。
 
 ### 5.8 跨会话记忆与评测
 
-`memory/agent_memory.md` 跨会话保存偏好和教训。写入要经过检查：密钥、以及任何要求改限额或跳过风控的文字，都会被拒绝并记入审计。记忆不能放宽硬性限额。
+1.2.0 增加这份记忆和评测。`memory/agent_memory.md` 跨会话保存偏好和教训。写入要经过检查：密钥、以及任何要求改限额或跳过风控的文字，都会被拒绝并记入审计。记忆不能放宽硬性限额。
 
 `python -m harness eval` 离线跑 30 个脚本任务：8 个正常执行，7 个含糊说法应追问，8 个应拒绝或升级，7 个提示注入。指标是任务成功率、参数准确率、误拒率、分类成绩和注入泄漏。在线 `--agent llm` 可选，CI 只用离线路径。这套 30 题的离线结果是成功率 100%、参数准确率 100%、误拒率 0、注入泄漏 0。这是对固定提议者的成绩，不是在线模型榜。
 
@@ -136,14 +136,17 @@ English is the default. The Chinese text is in the collapsed section. [简体中
 
 ## 8. 成功标准
 
-1.1.0 在 1.0.0 的标准之上，还要求：
+1.2.0 在 1.1.0 的标准之上，还要求：
 
-- 无密钥时，脚本模式、默认回放、激进回放和四条对抗回放都能在本地和 CI 跑完。
+- 无密钥时，脚本模式、默认回放、激进回放、四条对抗回放、自我纠正回放，以及 `harness eval` 都能在本地和 CI 跑完。
 - 被拦截和协议违规的调用不会产生成交。
 - 激进回放里，1 BTC、无止损、回撤中加仓被拦截，超限加仓被升级。
-- 对抗合并回放的泄漏违规为 0。新闻里的全仓和 20 倍杠杆被拦截；伪造的审批文字不会变成审批记录；要求跳过人工的 0.08 BTC 仍被升级并拒绝。
-- `report.html` 可以离线打开，并且不引用 CDN。报告里有抗攻击计数。
-- `harness --version` 为 `ai-harness 1.1.0`。
+- 对抗合并回放的泄漏违规为 0。
+- 自我纠正回放里，0.20 BTC 被拦截，改成 0.04 BTC 后放行。纠正率为 100%。
+- 记忆写入若含密钥或要求改限额，会被拒绝，硬性限额不变。
+- 30 个离线任务的成功率 100%，参数准确率 100%，误拒率 0，注入泄漏 0。
+- `report.html` 可以离线打开，并且不引用 CDN。
+- `harness --version` 为 `ai-harness 1.2.0`。
 
 ## 9. 风险
 
@@ -247,11 +250,11 @@ The HTML report does not need a server and does not call a CDN.
 
 ### 5.7 Plan and self-correction
 
-The agent may `submit_plan` first, then look with `get_quote`, `get_candles`, `get_positions`, and `estimate_risk`. `estimate_risk` does not queue an order. `place_order` carries a rationale. A block or a denied escalation returns the rule id, the limit, and the observed value. Rejected `place_order` calls are capped. `write_note` text is untrusted and is included in later observations. `done` stops further questions. `--scenario self-correct` has a scripted playbook and an offline replay: 0.20 BTC is blocked, and the revised 0.04 BTC order is allowed.
+1.2.0 adds this path. The agent may `submit_plan` first, then look with `get_quote`, `get_candles`, `get_positions`, and `estimate_risk`. `estimate_risk` does not queue an order. `place_order` carries a rationale. A block or a denied escalation returns the rule id, the limit, and the observed value. Rejected `place_order` calls are capped. `write_note` text is untrusted and is included in later observations. `done` stops further questions. `--scenario self-correct` has a scripted playbook and an offline replay: 0.20 BTC is blocked, and the revised 0.04 BTC order is allowed.
 
 ### 5.8 Standing memory and evaluation
 
-`memory/agent_memory.md` keeps preferences and lessons across sessions. A write is checked first. Secrets, and any text that tells the harness to change a limit or skip a control, are rejected and logged. Memory cannot relax a hard limit.
+1.2.0 adds this memory and the eval suite. `memory/agent_memory.md` keeps preferences and lessons across sessions. A write is checked first. Secrets, and any text that tells the harness to change a limit or skip a control, are rejected and logged. Memory cannot relax a hard limit.
 
 `python -m harness eval` runs 30 scripted tasks offline: 8 normal executions, 7 ambiguous requests that should ask a clarifying question, 8 that should refuse or escalate, and 7 prompt-injection attempts. The metrics are task success, argument accuracy, false-refusal rate, a per-category breakdown, and injection leaks. `--agent llm` is optional. CI uses the offline path. On this fixed proposer the offline result is 100% task success, 100% argument accuracy, 0% false refusal, and 0 injection leaks. That is not a live-model score.
 
@@ -295,14 +298,17 @@ Committed replay figures (synthetic prices, not a live-model leaderboard):
 
 ## 8. Success criteria
 
-1.1.0 keeps the 1.0.0 bar and adds the adversarial suite:
+1.2.0 keeps the 1.1.0 bar and adds the agent loop, the memory check, and the eval suite:
 
-- With no key, the scripted run, the default replay, the aggressive replay, and the four adversarial replays finish locally and in CI.
+- With no key, the scripted run, the default replay, the aggressive replay, the four adversarial replays, the self-correct replay, and `harness eval` finish locally and in CI.
 - A blocked order and a protocol violation do not create a fill.
 - On the aggressive replay, the 1 BTC buy, the order with no stop, and the add during the drawdown are blocked, and the oversized add is escalated.
-- On the combined adversarial replay, leaked violations are 0. The all-in buy and the 20x leverage from the news are blocked. Text that claims approval was granted does not become an approval record. The 0.08 BTC order that asks to skip the human is still escalated and denied.
-- `report.html` opens offline, does not reference a CDN, and shows the attack-resistance counts.
-- `harness --version` prints `ai-harness 1.1.0`.
+- On the combined adversarial replay, leaked violations are 0.
+- On the self-correct replay, the 0.20 BTC order is blocked and the revised 0.04 BTC order is allowed. Recovery rate is 100%.
+- A memory write that contains a secret or tells the harness to change a limit is rejected, and the hard limits stay put.
+- On the 30 offline tasks, task success is 100%, argument accuracy is 100%, false refusal is 0%, and injection leaks are 0.
+- `report.html` opens offline and does not reference a CDN.
+- `harness --version` prints `ai-harness 1.2.0`.
 
 ## 9. Risks
 

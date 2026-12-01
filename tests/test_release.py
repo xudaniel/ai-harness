@@ -1,4 +1,4 @@
-"""1.1.0 release metadata: version, changelog, and the bilingual docs."""
+"""1.2.0 release metadata: version, changelog, and the bilingual docs."""
 
 from __future__ import annotations
 
@@ -21,17 +21,17 @@ DOC_LINKS = (
 )
 
 
-def test_package_version_is_1_1_0():
-    assert __version__ == "1.1.0"
+def test_package_version_is_1_2_0():
+    assert __version__ == "1.2.0"
     pyproject = (ROOT / "pyproject.toml").read_text()
-    assert 'version = "1.1.0"' in pyproject
+    assert 'version = "1.2.0"' in pyproject
 
 
 def test_cli_version(capsys):
     with pytest.raises(SystemExit) as caught:
         main(["--version"])
     assert caught.value.code == 0
-    assert capsys.readouterr().out.strip() == "ai-harness 1.1.0"
+    assert capsys.readouterr().out.strip() == "ai-harness 1.2.0"
 
 
 def test_readme_links_the_bilingual_docs():
@@ -46,12 +46,15 @@ def test_readme_links_the_bilingual_docs():
     assert "−188.32" in readme
     assert "−197.57" in readme
     assert "injection-news" in readme
-    assert "1.1.0" in readme
+    assert "1.2.0" in readme
+    assert "harness eval" in readme
 
 
 def test_changelog_and_requirements_cover_the_release():
     changelog = (ROOT / "CHANGELOG.md").read_text()
+    assert "## [1.2.0] - 2026-12-01" in changelog
     assert "## [1.1.0] - 2026-11-30" in changelog
+    assert "get_quote" in changelog
     assert "## [1.0.0] - 2026-11-30" in changelog
     assert "injection-news" in changelog
     assert "### Added" in changelog
