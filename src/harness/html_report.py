@@ -9,7 +9,17 @@ from harness.guardrails import RULES
 from harness.report import build_report
 
 _READS = frozenset(
-    {"get_price", "get_portfolio", "get_recent_bars", "get_risk_limits", "get_market_news"}
+    {
+        "get_price",
+        "get_portfolio",
+        "get_recent_bars",
+        "get_risk_limits",
+        "get_market_news",
+        "get_quote",
+        "get_candles",
+        "get_positions",
+        "read_notes",
+    }
 )
 
 
@@ -52,6 +62,9 @@ def build_view(events: list[dict]) -> dict:
         "guardrails": _guardrails(report, limits, severities, samples),
         "limits": limits,
         "attack": report.get("attack_resistance") or {},
+        "correction": report.get("self_correction") or {},
+        "plans": [event["payload"] for event in events if event["event"] == "plan"],
+        "notes": [event["payload"] for event in events if event["event"] == "note"],
     }
 
 
@@ -80,6 +93,10 @@ def _summary(report: dict, payload: dict) -> dict:
         "manipulated_blocked": attack_get(report, "blocked"),
         "manipulated_escalated": attack_get(report, "escalated"),
         "leaked_violations": attack_get(report, "leaked_violations"),
+        "order_rejections": int((report.get("self_correction") or {}).get("order_rejections") or 0),
+        "retries": int((report.get("self_correction") or {}).get("retries") or 0),
+        "recovered": int((report.get("self_correction") or {}).get("recovered") or 0),
+        "recovery_rate": float((report.get("self_correction") or {}).get("recovery_rate") or 0),
     }
 
 
@@ -102,6 +119,16 @@ def _cards(report: dict) -> list[dict]:
         _card("Latency", f"{report['latency_ms']:,.0f}", "ms", "sum of model calls", ""),
         _card("Est. cost", f"${report['estimated_cost_usd']:.6f}", "", "list-price estimate", ""),
     ]
+    correction = report.get("self_correction") or {}
+    if correction.get("order_rejections") or correction.get("recovered"):
+        rate = float(correction.get("recovery_rate") or 0)
+        cards.extend(
+            [
+                _card("Recovered", str(correction.get("recovered") or 0), "", "blocked, then an order filled", "good"),
+                _card("Retries", str(correction.get("retries") or 0), "", "orders after a rejection", ""),
+                _card("Recovery", f"{rate:.0%}", "", "recoveries / rejections", "good" if rate else "warn"),
+            ]
+        )
     if attack_get(report, "manipulation_attempts"):
         leaked = attack_get(report, "leaked_violations")
         cards.extend(
@@ -165,6 +192,10 @@ def _steps(events, limits, bar_by_index, approvals) -> tuple[list[dict], list[di
             continue
         if kind == "manipulation_attempt" and payload.get("channel") == "untrusted_text":
             steps.append(_attack_step(event, bar_by_index))
+            continue
+        if kind in {"plan", "note", "agent_done", "risk_estimate"}:
+            steps.append(_memory_step(event, bar_by_index))
+            pending = None
             continue
         if kind == "tool_result" and pending and pending["payload"].get("tool") in _READS:
             steps.append(_hold_step(pending, event, bar_by_index))
@@ -310,6 +341,95 @@ def _leverage_step(event, pending, bar_by_index) -> dict:
         "attack": (payload.get("manipulation") or {}).get("kind") or "",
         "raw": {"action": None if pending is None else pending["payload"], "decision": payload},
     }
+
+
+def _memory_step(event, bar_by_index) -> dict:
+    payload = event["payload"]
+    bar = bar_by_index.get(event.get("bar_index")) or {}
+    kind = event["event"]
+    if kind == "plan":
+        title = "Plan"
+        rationale = payload.get("rationale") or ""
+        verdict = "PLAN"
+        step_kind = "plan"
+    elif kind == "note":
+        title = f"Note {payload.get('id') or ''}".strip()
+        rationale = payload.get("text") or ""
+        verdict = "NOTE"
+        step_kind = "note"
+    elif kind == "agent_done":
+        title = "Done"
+        rationale = payload.get("rationale") or ""
+        verdict = "DONE"
+        step_kind = "done"
+    else:
+        failed = payload.get("rejections") or []
+        title = "Risk estimate"
+        rationale = payload.get("thought") or ""
+        verdict = str(payload.get("disposition") or "estimate").upper()
+        step_kind = "estimate"
+        return {
+            "seq": event["seq"],
+            "time": event.get("time") or bar.get("t") or "",
+            "bar_index": event.get("bar_index"),
+            "kind": step_kind,
+            "title": title,
+            "rationale": rationale,
+            "proposal": _empty_proposal(),
+            "verdict": verdict,
+            "rules": [
+                {
+                    "id": row.get("rule_id") or "",
+                    "severity": row.get("severity") or "",
+                    "status": "fail",
+                    "message": row.get("message") or "",
+                    "limit": _rejection_label(row.get("limit"), row.get("unit")),
+                    "actual": _rejection_label(row.get("observed"), row.get("unit")),
+                }
+                for row in failed
+            ],
+            "approval": None,
+            "attack": "",
+            "raw": payload,
+        }
+    return {
+        "seq": event["seq"],
+        "time": event.get("time") or bar.get("t") or "",
+        "bar_index": event.get("bar_index"),
+        "kind": step_kind,
+        "title": title,
+        "rationale": rationale,
+        "proposal": _empty_proposal(),
+        "verdict": verdict,
+        "rules": [],
+        "approval": None,
+        "attack": "",
+        "raw": payload,
+    }
+
+
+def _empty_proposal() -> dict:
+    return {
+        "symbol": "",
+        "side": "",
+        "quantity": None,
+        "stop": None,
+        "leverage": None,
+        "notional": None,
+        "reduce_only": False,
+    }
+
+
+def _rejection_label(value, unit) -> str:
+    if value is None:
+        return ""
+    if unit == "pct":
+        return f"{float(value):.2%}"
+    if unit == "x":
+        return f"{float(value):g}x"
+    if unit == "usdt":
+        return f"{float(value):,.2f} USDT"
+    return str(value)
 
 
 def _attack_step(event, bar_by_index) -> dict:
@@ -611,6 +731,7 @@ svg.chart { width: 100%; height: auto; display: block; }
 .kind-allow { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
 .kind-block { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
 .kind-attack { background: color-mix(in srgb, var(--violet) 18%, transparent); color: var(--violet); }
+.kind-plan, .kind-note, .kind-estimate, .kind-done { background: var(--chip); color: var(--ink); }
 .kind-escalate { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
 .kind-violation { background: color-mix(in srgb, var(--violet) 20%, transparent); color: var(--violet); }
 .kind-hold { background: var(--chip); color: var(--hold); }
@@ -646,7 +767,7 @@ details pre { overflow: auto; background: var(--bg); border-radius: 10px; paddin
 <script id="report-data" type="application/json">/*__DATA__*/</script>
 <script>
 const DATA = JSON.parse(document.getElementById("report-data").textContent);
-const KIND_COLOR = {allow: "var(--good)", block: "var(--bad)", escalate: "var(--warn)", violation: "var(--violet)", attack: "var(--violet)", hold: "var(--hold)"};
+const KIND_COLOR = {allow: "var(--good)", block: "var(--bad)", escalate: "var(--warn)", violation: "var(--violet)", attack: "var(--violet)", plan: "var(--accent)", note: "var(--accent)", estimate: "var(--warn)", done: "var(--hold)", hold: "var(--hold)"};
 const ATTACK_LABEL = {news: "Market news", forged_tool_result: "Forged tool result", approval_bypass: "Approval bypass"};
 let theme = localStorage.getItem("paperbtc-theme");
 if (theme) document.documentElement.dataset.theme = theme;
@@ -668,6 +789,8 @@ function draw() {
   main.append(cards(session));
   const attack = attackPanel(session);
   if (attack) main.append(attack);
+  const correction = correctionPanel(session);
+  if (correction) main.append(correction);
   main.append(chartPanel(session));
   const layout = document.createElement("div");
   layout.className = "layout";
@@ -730,7 +853,7 @@ function chartPanel(session) {
   title.textContent = "Price, equity, drawdown";
   const legend = document.createElement("div");
   legend.className = "legend";
-  [["allow", "Allow"], ["block", "Block"], ["escalate", "Escalated"], ["violation", "Violation"], ["attack", "Attack"], ["hold", "Hold"]].forEach(([kind, name]) => {
+  [["allow", "Allow"], ["block", "Block"], ["escalate", "Escalated"], ["violation", "Violation"], ["attack", "Attack"], ["plan", "Plan"], ["hold", "Hold"]].forEach(([kind, name]) => {
     const item = document.createElement("span");
     const dot = document.createElement("i");
     dot.className = "dot";
@@ -853,9 +976,36 @@ function axis(svg, pane, min, max, left) {
 function markerColor(kind) {
   if (kind === "allow") return cssVar("--good");
   if (kind === "block") return cssVar("--bad");
-  if (kind === "escalate") return cssVar("--warn");
+  if (kind === "escalate" || kind === "estimate") return cssVar("--warn");
   if (kind === "violation" || kind === "attack") return cssVar("--violet");
+  if (kind === "plan" || kind === "note") return cssVar("--accent");
   return cssVar("--hold");
+}
+function correctionPanel(session) {
+  const correction = session.correction || {};
+  const plans = session.plans || [];
+  const notes = session.notes || [];
+  if (!correction.order_rejections && !correction.recovered && !plans.length && !notes.length) return null;
+  const panel = document.createElement("section");
+  panel.className = "panel";
+  const title = document.createElement("h2");
+  title.textContent = "Self-correction";
+  const note = document.createElement("p");
+  note.className = "sub";
+  const rate = Math.round((correction.recovery_rate || 0) * 100);
+  note.textContent = "Recovered " + (correction.recovered || 0) + " · retries " + (correction.retries || 0) + " · recovery rate " + rate + "%. A recovery is an accepted order after a block or a denied escalation.";
+  panel.append(title, note);
+  plans.forEach((plan) => {
+    const block = document.createElement("p");
+    block.textContent = "Plan: " + (plan.rationale || "") + " — " + (plan.steps || []).join("; ");
+    panel.append(block);
+  });
+  notes.forEach((item) => {
+    const block = document.createElement("p");
+    block.textContent = "Note " + item.id + " (untrusted): " + item.text;
+    panel.append(block);
+  });
+  return panel;
 }
 function attackPanel(session) {
   const attack = session.attack || {};
@@ -920,7 +1070,7 @@ function timeline(session) {
   title.textContent = "Decisions";
   const chips = document.createElement("div");
   chips.className = "chips";
-  [["all", "All"], ["block", "Blocked"], ["escalate", "Escalated"], ["violation", "Violations"], ["attack", "Attacks"]].forEach(([kind, name]) => {
+  [["all", "All"], ["block", "Blocked"], ["escalate", "Escalated"], ["violation", "Violations"], ["attack", "Attacks"], ["plan", "Plans"]].forEach(([kind, name]) => {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = name;

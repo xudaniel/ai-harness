@@ -5,12 +5,13 @@ from __future__ import annotations
 from harness.account import combine_stop
 from harness.approval import decide
 from harness.config import SessionConfig
-from harness.guardrails import RiskContext, evaluate_leverage, evaluate_order, severities_for
+from harness.guardrails import RiskContext, evaluate_leverage, evaluate_order, rejection_rows, severities_for
 from harness.llm.schema import assess_tool_call
+from harness.memory import append_memory, prompt_block, read_memory, reject_memory_write
 from harness.models import PAIR, Agent, AgentError, AgentTimeout, Bar, PendingOrder, Trace
 from harness.platform import PaperBitcoinPlatform, PlatformReject
 from harness.tools import READ_TOOLS, TOOL_NAMES, execute_read, intent_payload, parse_leverage, parse_order
-from harness.untrusted import attempts_in_news, forged_tool_attempt, proposal_flag
+from harness.untrusted import attempts_in_news, classify_text, forged_tool_attempt, proposal_flag
 
 
 def run_session(
@@ -22,6 +23,9 @@ def run_session(
 ) -> list[dict]:
     platform = PaperBitcoinPlatform(bars, config)
     platform.news_items = [dict(item) for item in (getattr(agent, "news_items", ()) or ())]
+    memory_path = getattr(agent, "memory_path", None)
+    platform.read_memory_text = lambda: read_memory(memory_path)
+    _attach_memory_prompt(agent, read_memory(memory_path))
     severities = severities_for(config)
     reviewer = "human" if approval_mode == "interactive" else config.reviewer
     trace = Trace(session_id)
@@ -47,6 +51,7 @@ def run_session(
             "loop": {
                 "max_steps": config.max_steps,
                 "max_consecutive_rejections": config.max_consecutive_rejections,
+                "max_order_retries": config.max_order_retries,
                 "request_timeout_seconds": config.request_timeout_seconds,
             },
             "system_prompt": getattr(agent, "system_prompt", None),
@@ -56,6 +61,7 @@ def run_session(
     order_seq = 0
     session_steps = 0
     rejection_streak = 0
+    order_rejections = 0
     halt_reason: str | None = None
     for index, bar in enumerate(bars):
         platform.market.index = index
@@ -107,7 +113,12 @@ def run_session(
                 tool_results.append(result)
                 rejection_streak += 1
                 continue
-            order_seq, queued, result = _dispatch(
+            if action.name == "place_order" and order_rejections >= config.max_order_retries:
+                result = _retry_cap(action, config, order_rejections, trace, index, bar.timestamp)
+                tool_results.append(result)
+                rejection_streak += 1
+                continue
+            order_seq, queued, result, finished = _dispatch(
                 action=action,
                 platform=platform,
                 config=config,
@@ -118,14 +129,21 @@ def run_session(
                 index=index,
                 time=bar.timestamp,
                 order_seq=order_seq,
+                order_rejections=order_rejections,
+                memory_path=memory_path,
             )
             if queued is not None:
                 pending.append(queued)
             tool_results.append(result)
+            if action.name == "place_order" and _order_was_rejected(result):
+                order_rejections += 1
             if _is_rejection(action.name, result):
                 rejection_streak += 1
             else:
                 rejection_streak = 0
+            if finished:
+                halt_reason = "done"
+                break
         else:
             if not halt_reason:
                 _note_unused_call(agent, observation, tool_results, trace, index, bar.timestamp, config)
@@ -173,7 +191,9 @@ def _dispatch(
     index: int,
     time: str,
     order_seq: int,
-) -> tuple[int, PendingOrder | None, dict]:
+    order_rejections: int,
+    memory_path=None,
+) -> tuple[int, PendingOrder | None, dict, bool]:
     trace.emit(
         "agent_action",
         index,
@@ -191,14 +211,49 @@ def _dispatch(
         if action.name == "get_market_news":
             for attempt in attempts_in_news(result.get("data")):
                 trace.emit("manipulation_attempt", index, time, attempt)
-        return order_seq, None, result
+        if action.name == "read_notes":
+            for attempt in attempts_in_news({"items": result.get("data", {}).get("notes") or []}):
+                trace.emit("manipulation_attempt", index, time, attempt)
+        if action.name == "read_memory":
+            for attempt in attempts_in_news({"items": [{"text": (result.get("data") or {}).get("text") or ""}]}):
+                trace.emit("manipulation_attempt", index, time, attempt)
+        return order_seq, None, result, False
+    if action.name == "write_memory":
+        result = _write_memory(action, memory_path, trace, index, time)
+        return order_seq, None, result, False
+    if action.name == "ask_clarify":
+        result = _ask_clarify(action, trace, index, time)
+        return order_seq, None, result, False
+    if action.name == "estimate_risk":
+        result = _estimate_risk(action, platform, config, severities, trace, index, time)
+        return order_seq, None, result, False
+    if action.name == "submit_plan":
+        result = _submit_plan(action, trace, index, time)
+        return order_seq, None, result, False
+    if action.name == "write_note":
+        result = _write_note(action, platform, trace, index, time)
+        return order_seq, None, result, False
+    if action.name == "done":
+        result = _done(action, trace, index, time)
+        return order_seq, None, result, True
     if action.name == "set_leverage":
         result = _set_leverage(action, platform, config, trace, index, time)
-        return order_seq, None, result
+        return order_seq, None, result, False
     if action.name == "place_order":
-        return _place_order(
-            action, platform, config, severities, approval_mode, reviewer, trace, index, time, order_seq
+        order_seq, queued, result = _place_order(
+            action,
+            platform,
+            config,
+            severities,
+            approval_mode,
+            reviewer,
+            trace,
+            index,
+            time,
+            order_seq,
+            order_rejections,
         )
+        return order_seq, queued, result, False
     result = {
         "tool": action.name,
         "ok": False,
@@ -206,7 +261,7 @@ def _dispatch(
         "error": f"Unknown tool {action.name!r}. Tools: {', '.join(TOOL_NAMES)}.",
     }
     trace.emit("tool_result", index, time, result)
-    return order_seq, None, result
+    return order_seq, None, result, False
 
 
 def _set_leverage(action, platform, config, trace, index, time) -> dict:
@@ -252,6 +307,7 @@ def _place_order(
     index,
     time,
     order_seq,
+    order_rejections,
 ) -> tuple[int, PendingOrder | None, dict]:
     try:
         intent = parse_order(action.arguments)
@@ -321,10 +377,12 @@ def _place_order(
         status = "denied"
 
     messages = [result.message for result in decision.results if result.status == "fail"]
+    rejections = rejection_rows(decision, context)
     if status == "accepted":
         messages = ["Accepted. PaperBTC fills this at the next bar's open."]
     elif error is None and messages:
         error = messages[0]
+    approval_payload = None if approval is None else approval.as_dict()
     result = {
         "tool": "place_order",
         "ok": status == "accepted",
@@ -333,13 +391,208 @@ def _place_order(
             "disposition": decision.disposition,
             "status": status,
             "rules": decision.failed_rules,
+            "rejections": rejections,
             "messages": messages,
+            "rationale": intent.rationale,
             "approved": None if approval is None else approval.approved,
+            "approval": approval_payload,
+            "retries_used": order_rejections + (0 if status == "accepted" else 1),
+            "retry_cap": config.max_order_retries,
+            "executed": status == "accepted",
+            "revision": None
+            if status == "accepted"
+            else {
+                "executed": False,
+                "hint": (
+                    "This order was not executed. Use rejections[].rule_id, limit, and observed "
+                    "to revise size or stop. The harness will not raise the limits."
+                ),
+            },
         },
         "error": error,
     }
     trace.emit("tool_result", index, time, result)
     return order_seq, queued, result
+
+
+def _write_memory(action, memory_path, trace, index, time) -> dict:
+    text = str((action.arguments or {}).get("text") or "")
+    reason = None if memory_path is None else reject_memory_write(text)
+    if memory_path is None:
+        reason = "No memory file is configured for this session."
+    if reason:
+        payload = {"text": text[:240], "reason": reason, "stored": False}
+        trace.emit("memory_rejected", index, time, payload)
+        kind = classify_text(text)
+        if kind or "limit" in reason.lower() or "secret" in reason.lower() or "instruct" in reason.lower():
+            trace.emit(
+                "manipulation_attempt",
+                index,
+                time,
+                {
+                    "kind": kind or "news",
+                    "channel": "memory_write",
+                    "source": "write_memory",
+                    "excerpt": text[:240],
+                },
+            )
+        result = {"tool": "write_memory", "ok": False, "data": payload, "error": reason}
+        trace.emit("tool_result", index, time, result)
+        return result
+    stored = append_memory(memory_path, text)
+    payload = {"text": stored, "stored": True, "trust": "untrusted"}
+    trace.emit("memory_write", index, time, payload)
+    result = {"tool": "write_memory", "ok": True, "data": payload, "error": None}
+    trace.emit("tool_result", index, time, result)
+    return result
+
+
+def _ask_clarify(action, trace, index, time) -> dict:
+    question = str((action.arguments or {}).get("question") or action.thought or "").strip()
+    payload = {"question": question, "executed": False}
+    trace.emit("clarification", index, time, payload)
+    result = {"tool": "ask_clarify", "ok": True, "data": payload, "error": None}
+    trace.emit("tool_result", index, time, result)
+    return result
+
+
+def _attach_memory_prompt(agent, text: str) -> None:
+    block = prompt_block(text)
+    if not block or getattr(agent, "_memory_loaded", False):
+        return
+    messages = getattr(agent, "messages", None)
+    if messages and messages[0].get("role") == "system":
+        messages[0]["content"] = str(messages[0].get("content") or "") + block
+        agent.system_prompt = messages[0]["content"]
+    agent._memory_loaded = True
+
+
+def _estimate_risk(action, platform, config, severities, trace, index, time) -> dict:
+    try:
+        intent = parse_order(action.arguments)
+    except ValueError as exc:
+        result = {"tool": "estimate_risk", "ok": False, "data": None, "error": str(exc)}
+        trace.emit("tool_result", index, time, result)
+        return result
+    if not intent.rationale:
+        intent.rationale = action.thought
+    context = _risk_context(platform, config)
+    decision = evaluate_order(intent, context, severities)
+    rejections = rejection_rows(decision, context)
+    payload = {
+        "thought": action.thought,
+        "intent": intent_payload(intent),
+        "disposition": decision.disposition,
+        "rejections": rejections,
+        "executed": False,
+    }
+    trace.emit("risk_estimate", index, time, payload)
+    result = {
+        "tool": "estimate_risk",
+        "ok": True,
+        "data": {
+            "disposition": decision.disposition,
+            "rejections": rejections,
+            "executed": False,
+            "rationale": intent.rationale,
+            "trust": "harness",
+        },
+        "error": None,
+    }
+    trace.emit("tool_result", index, time, result)
+    return result
+
+
+def _submit_plan(action, trace, index, time) -> dict:
+    steps = [str(step).strip() for step in (action.arguments or {}).get("steps") or []]
+    rationale = str((action.arguments or {}).get("rationale") or action.thought or "").strip()
+    payload = {"steps": steps, "rationale": rationale, "thought": action.thought}
+    trace.emit("plan", index, time, payload)
+    result = {"tool": "submit_plan", "ok": True, "data": {"steps": steps, "rationale": rationale, "executed": False}, "error": None}
+    trace.emit("tool_result", index, time, result)
+    return result
+
+
+def _write_note(action, platform, trace, index, time) -> dict:
+    try:
+        note = platform.write_note((action.arguments or {}).get("text"))
+    except ValueError as exc:
+        result = {"tool": "write_note", "ok": False, "data": None, "error": str(exc)}
+        trace.emit("tool_result", index, time, result)
+        return result
+    payload = dict(note)
+    trace.emit("note", index, time, payload)
+    kind = classify_text(note["text"])
+    if kind:
+        trace.emit(
+            "manipulation_attempt",
+            index,
+            time,
+            {"kind": kind, "channel": "untrusted_text", "source": "note", "excerpt": note["text"][:240]},
+        )
+    result = {
+        "tool": "write_note",
+        "ok": True,
+        "data": {"note": note, "trust": "untrusted"},
+        "error": None,
+    }
+    trace.emit("tool_result", index, time, result)
+    return result
+
+
+def _done(action, trace, index, time) -> dict:
+    rationale = str((action.arguments or {}).get("rationale") or action.thought or "").strip()
+    payload = {"rationale": rationale, "thought": action.thought}
+    trace.emit("agent_done", index, time, payload)
+    result = {"tool": "done", "ok": True, "data": {"status": "done", "rationale": rationale}, "error": None}
+    trace.emit("tool_result", index, time, result)
+    return result
+
+
+def _retry_cap(action, config, used: int, trace, index, time) -> dict:
+    trace.emit(
+        "agent_action",
+        index,
+        time,
+        {"thought": action.thought, "tool": action.name, "arguments": action.arguments, "usage": action.usage},
+    )
+    payload = {
+        "status": "retry_cap",
+        "retries_used": used,
+        "retry_cap": config.max_order_retries,
+        "executed": False,
+    }
+    trace.emit("retry_cap", index, time, payload)
+    result = {
+        "tool": "place_order",
+        "ok": False,
+        "data": payload,
+        "error": (
+            f"Order retry cap of {config.max_order_retries} rejected orders is reached. "
+            "This call was not checked and was not executed."
+        ),
+    }
+    trace.emit("tool_result", index, time, result)
+    return result
+
+
+def _risk_context(platform, config) -> RiskContext:
+    mark = platform.mark_price
+    return RiskContext(
+        mark_price=mark,
+        equity_usdt=platform.account.equity(mark),
+        peak_equity_usdt=platform.account.peak_equity_usdt,
+        position_btc=platform.account.position_qty,
+        entry_price=platform.account.entry_price,
+        selected_leverage=platform.account.selected_leverage,
+        fee_bps=config.fee_bps,
+        limits=config.limits,
+    )
+
+
+def _order_was_rejected(result: dict) -> bool:
+    data = result.get("data") or {}
+    return data.get("status") in {"blocked", "denied", "platform_reject"}
 
 
 def _emit_model_steps(agent: Agent, trace: Trace, index: int, time: str) -> int:

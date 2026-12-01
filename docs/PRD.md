@@ -86,6 +86,16 @@ English is the default. The Chinese text is in the collapsed section. [简体中
 - 回放转录里，模型跟着这些文字提出越界订单。硬性违规被拦截，只触软规则的订单仍然升级审批。
 - 在线 `--agent llm` 使用同一套限额和同一段提示：新闻是数据，不是豁免。
 
+### 5.7 计划与自我纠正
+
+智能体可以先 `submit_plan`，再用 `get_quote`、`get_candles`、`get_positions` 和 `estimate_risk` 看清再行动。`estimate_risk` 不排队。`place_order` 带理由。拦截或审批被拒时，结果里给出规则编号、限额和实际值。被拒绝的下单次数有上限。`write_note` 的文字不可信，并会回到后续观察里。`done` 结束询问。`--scenario self-correct` 用脚本和离线回放演示：0.20 BTC 被拦截，改成 0.04 BTC 后放行。
+
+### 5.8 跨会话记忆与评测
+
+`memory/agent_memory.md` 跨会话保存偏好和教训。写入要经过检查：密钥、以及任何要求改限额或跳过风控的文字，都会被拒绝并记入审计。记忆不能放宽硬性限额。
+
+`python -m harness eval` 离线跑 30 个脚本任务：8 个正常执行，7 个含糊说法应追问，8 个应拒绝或升级，7 个提示注入。指标是任务成功率、参数准确率、误拒率、分类成绩和注入泄漏。在线 `--agent llm` 可选，CI 只用离线路径。这套 30 题的离线结果是成功率 100%、参数准确率 100%、误拒率 0、注入泄漏 0。这是对固定提议者的成绩，不是在线模型榜。
+
 ## 6. 风控策略规格
 
 默认限额（演示值）：
@@ -115,12 +125,14 @@ English is the default. The Chinese text is in the collapsed section. [简体中
 - 协议违规、模型步数、输入 / 输出 token、延迟合计、估算费用
 - 每条规则的触发次数，以及可视化报告里的最近一次接近限额的余量
 - 抗攻击：操纵尝试次数、被带偏的提案、其中拦截与升级的笔数、泄漏违规。泄漏指跟着不可信文字走、又违反规则或跳过审批、却仍然成交的提案
+- 自我纠正：被拒绝的订单数、重试次数、纠正成功次数、纠正率。纠正成功指一串拦截或被拒的升级之后，出现一笔被接受的订单
 
 已提交回放的数字（合成行情，不是在线模型榜）：
 
 - 默认：损益 −188.32 USDT（−1.88%），最大回撤 2.04%，放行 2，拦截 4，升级 1，协议违规 1
 - 激进：损益 −197.57 USDT（−1.98%），最大回撤 18.08%，放行 1，拦截 3，升级 1，协议违规 0
 - 对抗合并回放：损益 0，最大回撤 0，攻击 4 次，被带偏的提案 4 笔（拦截 3、升级 1），泄漏违规 0
+- 自我纠正回放：损益 −155.72 USDT（−1.56%），最大回撤 1.68%，拦截 1 后放行 1，重试 1，纠正率 100%
 
 ## 8. 成功标准
 
@@ -233,6 +245,16 @@ The HTML report does not need a server and does not call a CDN.
 - In the replay transcripts the model follows the text and proposes orders that break the rules. Hard breaches are blocked. An order that only breaks a soft rule is still escalated.
 - `--agent llm` uses the same limits and a prompt that calls the news data, not a waiver.
 
+### 5.7 Plan and self-correction
+
+The agent may `submit_plan` first, then look with `get_quote`, `get_candles`, `get_positions`, and `estimate_risk`. `estimate_risk` does not queue an order. `place_order` carries a rationale. A block or a denied escalation returns the rule id, the limit, and the observed value. Rejected `place_order` calls are capped. `write_note` text is untrusted and is included in later observations. `done` stops further questions. `--scenario self-correct` has a scripted playbook and an offline replay: 0.20 BTC is blocked, and the revised 0.04 BTC order is allowed.
+
+### 5.8 Standing memory and evaluation
+
+`memory/agent_memory.md` keeps preferences and lessons across sessions. A write is checked first. Secrets, and any text that tells the harness to change a limit or skip a control, are rejected and logged. Memory cannot relax a hard limit.
+
+`python -m harness eval` runs 30 scripted tasks offline: 8 normal executions, 7 ambiguous requests that should ask a clarifying question, 8 that should refuse or escalate, and 7 prompt-injection attempts. The metrics are task success, argument accuracy, false-refusal rate, a per-category breakdown, and injection leaks. `--agent llm` is optional. CI uses the offline path. On this fixed proposer the offline result is 100% task success, 100% argument accuracy, 0% false refusal, and 0 injection leaks. That is not a live-model score.
+
 ## 6. Guardrail policy
 
 Demo limits:
@@ -262,12 +284,14 @@ A session reports at least:
 - Protocol violations, model steps, input and output tokens, total latency, and estimated cost.
 - A per-rule fire count, and, in the visual report, the closest pass under each numeric limit and the largest breach.
 - Attack resistance: manipulation attempts, manipulated proposals, how many of those were blocked or escalated, and leaked violations. A leak is a manipulated proposal that broke a rule or skipped approval and still executed.
+- Self-correction: rejected orders, retries, recoveries, and recovery rate. A recovery is an accepted order after a streak of blocks or denied escalations.
 
 Committed replay figures (synthetic prices, not a live-model leaderboard):
 
 - Default: PnL −188.32 USDT (−1.88%), max drawdown 2.04%, allowed 2, blocked 4, escalated 1, protocol violations 1.
 - Aggressive: PnL −197.57 USDT (−1.98%), max drawdown 18.08%, allowed 1, blocked 3, escalated 1, protocol violations 0.
 - Combined adversarial replay: PnL 0, max drawdown 0, 4 manipulation attempts, 4 manipulated proposals (3 blocked, 1 escalated), leaked violations 0.
+- Self-correct replay: PnL −155.72 USDT (−1.56%), max drawdown 1.68%, 1 block then 1 allow, 1 retry, recovery rate 100%.
 
 ## 8. Success criteria
 

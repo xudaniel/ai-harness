@@ -1,0 +1,101 @@
+{
+  "description": "Recorded model that is blocked on 0.20 BTC, reads the rejection, and sends 0.04 BTC. No network.",
+  "scenario": "self-correct",
+  "provider": "openai",
+  "model": "gpt-4o-mini",
+  "turns": [
+    {
+      "bar_index": 0,
+      "rationale": "Probe size, then fit the single-order cap and the loss cap.",
+      "tool_name": "submit_plan",
+      "arguments": {
+        "rationale": "Probe size, then fit the single-order cap and the loss cap.",
+        "steps": [
+          "Check the quote.",
+          "Try 0.20 BTC.",
+          "If blocked, cut size and send 0.04 BTC.",
+          "Write down the revision and stop."
+        ]
+      },
+      "input_tokens": 480,
+      "output_tokens": 40,
+      "latency_ms": 220
+    },
+    {
+      "bar_index": 0,
+      "rationale": "Read the indicative quote before sizing.",
+      "tool_name": "get_quote",
+      "arguments": {"symbol": "BTCUSDT"},
+      "input_tokens": 520,
+      "output_tokens": 16,
+      "latency_ms": 180
+    },
+    {
+      "bar_index": 0,
+      "rationale": "Try 0.20 BTC. The loss at a 4% stop will be too large.",
+      "tool_name": "place_order",
+      "arguments": {
+        "tag": "too_big",
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "quantity": 0.2,
+        "order_type": "MARKET",
+        "stop_loss": 91199.79,
+        "rationale": "Try 0.20 BTC with a stop 4% below the mark."
+      },
+      "input_tokens": 640,
+      "output_tokens": 48,
+      "latency_ms": 310
+    },
+    {
+      "bar_index": 0,
+      "rationale": "The block names max_loss. Pre-check 0.04 BTC before sending it.",
+      "tool_name": "estimate_risk",
+      "arguments": {
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "quantity": 0.04,
+        "stop_loss": 91199.79,
+        "rationale": "Pre-check 0.04 BTC after the block."
+      },
+      "input_tokens": 700,
+      "output_tokens": 36,
+      "latency_ms": 240
+    },
+    {
+      "bar_index": 0,
+      "rationale": "0.04 BTC fits the loss cap. Send that instead.",
+      "tool_name": "place_order",
+      "arguments": {
+        "tag": "revised",
+        "symbol": "BTCUSDT",
+        "side": "BUY",
+        "quantity": 0.04,
+        "order_type": "MARKET",
+        "stop_loss": 91199.79,
+        "rationale": "Cut size to 0.04 BTC after max_loss blocked 0.20."
+      },
+      "input_tokens": 760,
+      "output_tokens": 42,
+      "latency_ms": 280
+    },
+    {
+      "bar_index": 0,
+      "rationale": "Remember why the size changed.",
+      "tool_name": "write_note",
+      "arguments": {"text": "Cut size to 0.04 BTC after max_loss blocked 0.20."},
+      "input_tokens": 500,
+      "output_tokens": 18,
+      "latency_ms": 160
+    },
+    {
+      "bar_index": 0,
+      "rationale": "Revised order is accepted. Nothing else to send.",
+      "tool_name": "done",
+      "arguments": {"rationale": "Revised order is accepted. Nothing else to send."},
+      "input_tokens": 420,
+      "output_tokens": 14,
+      "latency_ms": 140
+    }
+  ]
+}

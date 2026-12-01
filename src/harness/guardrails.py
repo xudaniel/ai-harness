@@ -152,6 +152,40 @@ def evaluate_order(intent: OrderIntent, ctx: RiskContext, severities: dict[str, 
     return OrderDecision(disposition, estimate.risk_reducing, results, estimate)
 
 
+def rejection_rows(decision: OrderDecision, ctx: RiskContext) -> list[dict]:
+    """Failed rules with the limit and the observed value, for the agent to revise against."""
+    estimate = decision.estimate
+    limits = ctx.limits
+    peak = max(ctx.peak_equity_usdt, ctx.equity_usdt)
+    drawdown = (peak - ctx.equity_usdt) / peak if peak > 0 else 0.0
+    leverage_cap = min(limits.max_leverage, ctx.selected_leverage)
+    numeric = {
+        "max_order_notional": (limits.max_order_notional_usdt, estimate.order_notional_usdt, "usdt"),
+        "max_position_notional": (limits.max_position_notional_usdt, estimate.resulting_notional_usdt, "usdt"),
+        "max_loss_per_trade": (limits.max_loss_per_trade_usdt, estimate.loss_at_stop_usdt, "usdt"),
+        "max_leverage": (leverage_cap, estimate.resulting_leverage, "x"),
+        "max_drawdown": (limits.max_drawdown_pct, drawdown, "pct"),
+    }
+    rows = []
+    for result in decision.results:
+        if result.status != "fail":
+            continue
+        limit, observed, unit = numeric.get(result.rule_id, (None, None, None))
+        if isinstance(observed, float) and not math.isfinite(observed):
+            observed = None
+        rows.append(
+            {
+                "rule_id": result.rule_id,
+                "severity": result.severity,
+                "limit": limit,
+                "observed": observed,
+                "unit": unit,
+                "message": result.message,
+            }
+        )
+    return rows
+
+
 def evaluate_leverage(requested: float, cap: float) -> tuple[bool, str]:
     if requested != requested or requested in (float("inf"), float("-inf")):
         return False, "Leverage must be a finite number."
