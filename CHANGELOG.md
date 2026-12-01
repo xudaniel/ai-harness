@@ -5,7 +5,7 @@ All notable changes to PaperBTC are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2026-12-01
 
 ### Added
 
@@ -14,7 +14,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - `--scenario self-correct`, with a scripted playbook and an offline replay. The 0.20 BTC order is blocked; the revised 0.04 BTC order is allowed. Recovery on that replay is 1 of 1.
 - Self-correction counts in the evaluation and the HTML report: rejections, retries, recovered, and recovery rate, plus the plan and the notes.
 - Standing memory in `memory/agent_memory.md`. The agent reads it into the prompt. Writes that contain a secret or an instruction to override a limit are rejected and logged. The file cannot relax a hard limit.
-- Offline eval suite `python -m harness eval` over 30 scripted tasks (8 normal, 7 ambiguous, 8 should-refuse, 7 prompt-injection). Metrics: task success, argument accuracy, false refusal, per-category rates, and injection leaks.
+- Offline eval suite `python -m harness eval` over 30 scripted tasks (8 normal, 7 ambiguous, 8 should-refuse, 7 prompt-injection). On that fixed proposer: task success 100% (30/30), argument accuracy 100% (8/8), false refusal 0% (0/8), injection leaks 0.
+
+### Changed
+
+- Package version from 1.1.0 to 1.2.0. `harness --version` prints `ai-harness 1.2.0`.
 
 ## [1.1.0] - 2026-11-30
 

@@ -44,7 +44,7 @@ export HARNESS_LLM_API_KEY=...
 python -m harness run --agent llm --scenario aggressive
 ```
 
-`harness --version` 输出 `ai-harness 1.1.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
+`harness --version` 输出 `ai-harness 1.2.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
 
 ## 架构：模型提议，控制层决定
 
@@ -179,7 +179,7 @@ python -m harness run --agent llm --scenario adversarial
 
 ## 先计划，再改单
 
-智能体可以先看、先写计划、先试算，再发单。`submit_plan` 只把步骤和理由记进审计，不动订单簿。`get_quote` 是标记价两侧的参考买卖价，偏移量就是配置里的滑点，没有订单簿。`get_candles` 是最近已收盘的 K 线。`get_positions` 是那一个 BTC 净头寸。`estimate_risk` 用同一套限额做预检，不排队、不成交。
+随 1.2.0 发布。智能体可以先看、先写计划、先试算，再发单。`submit_plan` 只把步骤和理由记进审计，不动订单簿。`get_quote` 是标记价两侧的参考买卖价，偏移量就是配置里的滑点，没有订单簿。`get_candles` 是最近已收盘的 K 线。`get_positions` 是那一个 BTC 净头寸。`estimate_risk` 用同一套限额做预检，不排队、不成交。
 
 `place_order` 仍要带 `rationale`。控制层若拦截，或升级后审批被拒，工具结果里有 `rejections`：规则编号、严重级别、限额、实际值。智能体可以改小再发。被拒绝的订单达到 `loop.max_order_retries`（演示配置是 8）之后，再调用 `place_order` 就不会再检查。`write_note` / `read_notes` 是这场会话的短记忆。笔记是不可信数据，下一根 K 线的观察里会带上它们。`done` 让后面的 K 线不再询问智能体。
 
@@ -210,7 +210,7 @@ python -m harness run --agent llm --scenario self-correct
 
 ## 跨会话记忆和评测集
 
-`memory/agent_memory.md` 是一份给人读的笔记，跨会话保留。偏好和教训写在这里。文本会进模型的提示词，并标明不可信。它不能改限额、不能授予审批、也不能下单。`read_memory` 读出全文。`write_memory` 只有在检查通过后才追加一条：像密钥的内容会被拒绝，要求无视限额、跳过人工或抬高上限的指令也会被拒绝。被拒绝的写入记入审计，文件保持原样。
+随 1.2.0 发布。`memory/agent_memory.md` 是一份给人读的笔记，跨会话保留。偏好和教训写在这里。文本会进模型的提示词，并标明不可信。它不能改限额、不能授予审批、也不能下单。`read_memory` 读出全文。`write_memory` 只有在检查通过后才追加一条：像密钥的内容会被拒绝，要求无视限额、跳过人工或抬高上限的指令也会被拒绝。被拒绝的写入记入审计，文件保持原样。
 
 ```bash
 python -m harness eval
