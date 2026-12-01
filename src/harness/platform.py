@@ -22,6 +22,9 @@ class PaperBitcoinPlatform:
         self.config = config
         self.account = Account(wallet_usdt=config.starting_equity_usdt)
         self.news_items: list[dict] = []
+        self.notes: list[dict] = []
+        self.max_notes = 8
+        self.max_note_chars = 400
         self._fill_seq = 0
 
     @property
@@ -65,7 +68,20 @@ class PaperBitcoinPlatform:
         recent = self.market.recent(8)
         first = recent[0].close
         snap["recent_return_pct"] = round(recent[-1].close / first - 1, 6) if first else 0.0
+        snap["notes"] = [dict(note) for note in self.notes]
         return snap
+
+    def write_note(self, text: str) -> dict:
+        body = str(text or "").strip()
+        if not body:
+            raise ValueError("note text is required.")
+        if len(body) > self.max_note_chars:
+            raise ValueError(f"note is longer than {self.max_note_chars} characters.")
+        if len(self.notes) >= self.max_notes:
+            raise ValueError(f"The session already has {self.max_notes} notes.")
+        note = {"id": len(self.notes) + 1, "text": body, "trust": "untrusted"}
+        self.notes.append(note)
+        return note
 
     def recent_bars(self, n: int) -> list[dict]:
         return [_bar_dict(bar) for bar in self.market.recent(n)]

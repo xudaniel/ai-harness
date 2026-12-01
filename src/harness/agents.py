@@ -59,7 +59,7 @@ class ScriptedAgent:
             return None
         action = self._queue.pop(0)
         arguments = dict(action.get("arguments") or {})
-        if action["tool"] == "place_order" and arguments.get("stop_loss") is None:
+        if action["tool"] in {"place_order", "estimate_risk"} and arguments.get("stop_loss") is None:
             pct = arguments.pop("stop_loss_pct", None)
             if pct is not None:
                 mark = float(observation["mark_price"])

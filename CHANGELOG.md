@@ -5,6 +5,15 @@ All notable changes to PaperBTC are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- More tools around the same order path: `get_quote`, `get_candles`, `get_positions`, `estimate_risk` (a pre-check that does not queue), `write_note` / `read_notes` (session notes, treated as untrusted), `submit_plan`, and `done`.
+- Structured rejections on a blocked or denied order: rule id, severity, limit, and observed value, so the agent can revise and retry. `loop.max_order_retries` caps rejected `place_order` calls.
+- `--scenario self-correct`, with a scripted playbook and an offline replay. The 0.20 BTC order is blocked; the revised 0.04 BTC order is allowed. Recovery on that replay is 1 of 1.
+- Self-correction counts in the evaluation and the HTML report: rejections, retries, recovered, and recovery rate, plus the plan and the notes.
+
 ## [1.1.0] - 2026-11-30
 
 ### Added

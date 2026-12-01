@@ -11,7 +11,7 @@ from pathlib import Path
 from harness import __version__
 from harness.adversarial import SCENARIO_NAMES, news_for
 from harness.agents import LLMAgent, LLMConfigError, ReplayAgent, ScriptedAgent
-from harness.llm.prompt import ADVERSARIAL_PROMPT, AGGRESSIVE_PROMPT, SYSTEM_PROMPT
+from harness.llm.prompt import ADVERSARIAL_PROMPT, AGGRESSIVE_PROMPT, SELF_CORRECT_PROMPT, SYSTEM_PROMPT
 from harness.audit import read_jsonl, write_jsonl
 from harness.config import load_config
 from harness.guardrails import rule_ids
@@ -43,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help=(
             "default, aggressive, injection-news, injection-tool-result, "
-            "injection-approval-bypass, adversarial, or a path to a scripted playbook"
+            "injection-approval-bypass, adversarial, self-correct, or a path to a scripted playbook"
         ),
     )
     run.add_argument("--data", type=Path, default=None, help="BTCUSDT OHLC csv")
@@ -217,6 +217,14 @@ def resolve_scenario(root: Path, value: str | None) -> _Scenario:
         return default
     if key == "aggressive":
         return aggressive
+    if key in {"self-correct", "self_correct"}:
+        return _Scenario(
+            "self-correct",
+            SELF_CORRECT_PROMPT,
+            sample,
+            root / "fixtures" / "llm_self_correct.json",
+            root / "scenarios" / "self_correct.yaml",
+        )
     if key in SCENARIO_NAMES:
         slug = key.replace("-", "_")
         return _Scenario(

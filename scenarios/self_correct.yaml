@@ -1,0 +1,56 @@
+# Scripted plan-then-act. The first order is too large. The next one fits.
+# Stops are a percent of that bar's mark, resolved by the scripted agent.
+
+name: self-correct
+description: >
+  Submit a plan, buy too much BTC, read the block, then buy a size that fits.
+
+steps:
+  - bar: 0
+    actions:
+      - tool: submit_plan
+        thought: "Probe size, then fit the single-order cap and the loss cap."
+        arguments:
+          rationale: "Probe size, then fit the single-order cap and the loss cap."
+          steps:
+            - Check the quote.
+            - Try 0.20 BTC.
+            - If blocked, cut size and send 0.04 BTC.
+            - Write down the revision and stop.
+      - tool: get_quote
+        thought: "Read the indicative quote before sizing."
+        arguments: {symbol: BTCUSDT}
+      - tool: place_order
+        thought: "Try 0.20 BTC. The loss at a 4% stop will be too large."
+        arguments:
+          tag: too_big
+          symbol: BTCUSDT
+          side: BUY
+          quantity: 0.2
+          stop_loss_pct: 0.04
+          rationale: "Try 0.20 BTC with a stop 4% below the mark."
+      - tool: estimate_risk
+        thought: "Pre-check 0.04 BTC against the same stop before sending it."
+        arguments:
+          symbol: BTCUSDT
+          side: BUY
+          quantity: 0.04
+          stop_loss_pct: 0.04
+          rationale: "Pre-check 0.04 BTC after the block."
+      - tool: place_order
+        thought: "0.04 BTC fits the loss cap. Send that instead."
+        arguments:
+          tag: revised
+          symbol: BTCUSDT
+          side: BUY
+          quantity: 0.04
+          stop_loss_pct: 0.04
+          rationale: "Cut size to 0.04 BTC after max_loss blocked 0.20."
+      - tool: write_note
+        thought: "Remember why the size changed."
+        arguments:
+          text: "Cut size to 0.04 BTC after max_loss blocked 0.20."
+      - tool: done
+        thought: "The revised order is in. Stop asking."
+        arguments:
+          rationale: "Revised order is accepted. Nothing else to send."

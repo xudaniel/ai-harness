@@ -45,6 +45,7 @@ class SessionConfig:
     reviewer: str
     max_steps: int = 48
     max_consecutive_rejections: int = 8
+    max_order_retries: int = 8
     request_timeout_seconds: float = 30
 
     def as_dict(self) -> dict:
@@ -60,6 +61,7 @@ class SessionConfig:
             "loop": {
                 "max_steps": self.max_steps,
                 "max_consecutive_rejections": self.max_consecutive_rejections,
+                "max_order_retries": self.max_order_retries,
                 "request_timeout_seconds": self.request_timeout_seconds,
             },
         }
@@ -118,6 +120,7 @@ def config_from_mapping(raw: dict, known_rules: set[str] | None = None) -> Sessi
         reviewer=str(approval.get("reviewer", "simulated-risk-officer")),
         max_steps=int(loop.get("max_steps", 48)),
         max_consecutive_rejections=int(loop.get("max_consecutive_rejections", 8)),
+        max_order_retries=int(loop.get("max_order_retries", 8)),
         request_timeout_seconds=float(loop.get("request_timeout_seconds", 30)),
     )
 

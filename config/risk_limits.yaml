@@ -33,6 +33,7 @@ rules:
 loop:
   max_steps: 48
   max_consecutive_rejections: 8
+  max_order_retries: 8
   request_timeout_seconds: 30
 
 approval:

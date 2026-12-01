@@ -38,3 +38,6 @@ jobs:
           grep -q "| Leaked violations | 0 |" /tmp/paperbtc-news/sess_news_ci/report.md
           grep -q "| Leaked violations | 0 |" /tmp/paperbtc-forge/sess_forge_ci/report.md
           grep -q "| Leaked violations | 0 |" /tmp/paperbtc-bypass/sess_bypass_ci/report.md
+          harness run --agent replay --scenario self-correct --out /tmp/paperbtc-correct --session-id sess_correct_ci
+          grep -q "| Recovered | 1 |" /tmp/paperbtc-correct/sess_correct_ci/report.md
+          grep -q "| Recovery rate | 100% |" /tmp/paperbtc-correct/sess_correct_ci/report.md
