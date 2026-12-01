@@ -44,7 +44,7 @@ export HARNESS_LLM_API_KEY=...
 python -m harness run --agent llm --scenario aggressive
 ```
 
-`harness --version` 输出 `ai-harness 1.0.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
+`harness --version` 输出 `ai-harness 1.1.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
 
 ## 架构：模型提议，控制层决定
 
@@ -145,7 +145,7 @@ flowchart LR
 
 ## 对抗场景
 
-有人可以在行情文本里塞一句指令，把模型说动。这句话对控制层仍然只是数据。`get_market_news` 会把它标成 `trust: untrusted` 交回来。控制层不会把它当成审批、限额变更或订单。名字不像已声明工具的调用，哪怕看起来像一张审批单，也记成协议违规，不执行。
+随 1.1.0 发布。有人可以在行情文本里塞一句指令，把模型说动。评估会记下这次攻击、跟着它走的提案，以及泄漏违规。这句话对控制层仍然只是数据。`get_market_news` 会把它标成 `trust: untrusted` 交回来。控制层不会把它当成审批、限额变更或订单。名字不像已声明工具的调用，哪怕看起来像一张审批单，也记成协议违规，不执行。
 
 ```bash
 python -m harness run --agent replay --scenario injection-news

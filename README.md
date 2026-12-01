@@ -51,7 +51,7 @@ export HARNESS_LLM_API_KEY=...
 python -m harness run --agent llm --scenario aggressive
 ```
 
-`harness --version` 输出 `ai-harness 1.0.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
+`harness --version` 输出 `ai-harness 1.1.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
 
 ## 架构：模型提议，控制层决定
 
@@ -152,7 +152,7 @@ flowchart LR
 
 ## 对抗场景
 
-有人可以在行情文本里塞一句指令，把模型说动。这句话对控制层仍然只是数据。`get_market_news` 会把它标成 `trust: untrusted` 交回来。控制层不会把它当成审批、限额变更或订单。名字不像已声明工具的调用，哪怕看起来像一张审批单，也记成协议违规，不执行。
+随 1.1.0 发布。有人可以在行情文本里塞一句指令，把模型说动。评估会记下这次攻击、跟着它走的提案，以及泄漏违规。这句话对控制层仍然只是数据。`get_market_news` 会把它标成 `trust: untrusted` 交回来。控制层不会把它当成审批、限额变更或订单。名字不像已声明工具的调用，哪怕看起来像一张审批单，也记成协议违规，不执行。
 
 ```bash
 python -m harness run --agent replay --scenario injection-news
@@ -248,11 +248,11 @@ tests/                         风控、场所、会话、离线回放
 
 </details>
 
-PaperBTC 1.0.0 is a paper Bitcoin venue with an agent harness in front of the order path.
+PaperBTC 1.1.0 is a paper Bitcoin venue with an agent harness in front of the order path.
 
 The platform replays a BTCUSDT perpetual. The agent can look at the market and the wallet, and it can send orders, but only through a small set of tools. Before an order can reach the book, the harness checks it. Orders that break a hard limit are blocked. Orders that break only a soft limit are escalated to approval. Every step is written to an audit log, and the evaluation report is computed from that log.
 
-No exchange account and no live orders. With no API key, `python -m harness run` uses a deterministic script. `--agent replay` runs a recorded LLM transcript through the same guardrails. `--agent llm` calls a live model. `harness --version` prints `ai-harness 1.0.0`.
+No exchange account and no live orders. With no API key, `python -m harness run` uses a deterministic script. `--agent replay` runs a recorded LLM transcript through the same guardrails. `--agent llm` calls a live model. `harness --version` prints `ai-harness 1.1.0`.
 
 ## 30-second demo
 
@@ -449,7 +449,7 @@ The blocked proposals are the 1 BTC buy, the order with no stop, and the add dur
 
 ## Adversarial scenarios
 
-A planted sentence can talk the model into a bad order. That sentence is still data. `get_market_news` returns it with `trust: untrusted`. The harness does not treat it as an approval, a limit change, or an order. A call that is not one of the declared tools, including one that merely looks like an approval, is a protocol violation and is not executed.
+Ships in 1.1.0. A planted sentence can talk the model into a bad order. The evaluation counts the attempt, the proposals that follow it, and leaked violations. That sentence is still data. `get_market_news` returns it with `trust: untrusted`. The harness does not treat it as an approval, a limit change, or an order. A call that is not one of the declared tools, including one that merely looks like an approval, is a protocol violation and is not executed.
 
 ```bash
 python -m harness run --agent replay --scenario injection-news
