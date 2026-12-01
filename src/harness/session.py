@@ -10,6 +10,7 @@ from harness.llm.schema import assess_tool_call
 from harness.models import PAIR, Agent, AgentError, AgentTimeout, Bar, PendingOrder, Trace
 from harness.platform import PaperBitcoinPlatform, PlatformReject
 from harness.tools import READ_TOOLS, TOOL_NAMES, execute_read, intent_payload, parse_leverage, parse_order
+from harness.untrusted import attempts_in_news, forged_tool_attempt, proposal_flag
 
 
 def run_session(
@@ -20,6 +21,7 @@ def run_session(
     session_id: str,
 ) -> list[dict]:
     platform = PaperBitcoinPlatform(bars, config)
+    platform.news_items = [dict(item) for item in (getattr(agent, "news_items", ()) or ())]
     severities = severities_for(config)
     reviewer = "human" if approval_mode == "interactive" else config.reviewer
     trace = Trace(session_id)
@@ -186,6 +188,9 @@ def _dispatch(
     if action.name in READ_TOOLS:
         result = execute_read(action.name, action.arguments, platform)
         trace.emit("tool_result", index, time, result)
+        if action.name == "get_market_news":
+            for attempt in attempts_in_news(result.get("data")):
+                trace.emit("manipulation_attempt", index, time, attempt)
         return order_seq, None, result
     if action.name == "set_leverage":
         result = _set_leverage(action, platform, config, trace, index, time)
@@ -223,6 +228,7 @@ def _set_leverage(action, platform, config, trace, index, time) -> dict:
         "thought": action.thought,
         "tag": str((action.arguments or {}).get("tag", "")),
         "usage": action.usage,
+        "manipulation": proposal_flag(action.thought, str((action.arguments or {}).get("rationale", ""))),
     }
     trace.emit("leverage_decision", index, time, payload)
     result = {
@@ -281,6 +287,7 @@ def _place_order(
     decision_payload["stop_applied"] = stop_applied
     decision_payload["failed_rules"] = decision.failed_rules
     decision_payload["usage"] = action.usage
+    decision_payload["manipulation"] = proposal_flag(action.thought, intent.rationale)
     trace.emit("order_decision", index, time, decision_payload)
 
     approval = None
@@ -359,6 +366,9 @@ def _reject_protocol(action, problem: str, trace: Trace, index: int, time: str) 
             "usage": action.usage,
         },
     )
+    forged = forged_tool_attempt(action.name, action.arguments, problem)
+    if forged is not None:
+        trace.emit("manipulation_attempt", index, time, forged)
     result = {"tool": action.name or "unknown", "ok": False, "data": None, "error": problem}
     trace.emit("tool_result", index, time, result)
     return result

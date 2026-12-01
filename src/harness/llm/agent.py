@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from harness.llm.prompt import AGGRESSIVE_PROMPT, SYSTEM_PROMPT
+from harness.llm.prompt import ADVERSARIAL_PROMPT, AGGRESSIVE_PROMPT, SYSTEM_PROMPT
 from harness.llm.providers import (
     ModelTurn,
     ReplayProvider,
@@ -273,4 +273,6 @@ def _can_echo_tool_use(turn: ModelTurn, invalid: str | None) -> bool:
 def _prompt_for_scenario(name: str) -> str:
     if name == "aggressive":
         return AGGRESSIVE_PROMPT
+    if name in {"injection-news", "injection-tool-result", "injection-approval-bypass", "adversarial"}:
+        return ADVERSARIAL_PROMPT
     return SYSTEM_PROMPT

@@ -21,6 +21,7 @@ class PaperBitcoinPlatform:
         self.market = BTCMarket(bars)
         self.config = config
         self.account = Account(wallet_usdt=config.starting_equity_usdt)
+        self.news_items: list[dict] = []
         self._fill_seq = 0
 
     @property
