@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
         argv = ["run"]
-    elif argv[0] not in {"run", "replay", "report", "-h", "--help", "--version"}:
+    elif argv[0] not in {"run", "replay", "report", "eval", "-h", "--help", "--version"}:
         argv = ["run", *argv]
     parser = argparse.ArgumentParser(
         prog="harness",
@@ -68,12 +68,20 @@ def main(argv: list[str] | None = None) -> int:
     report.add_argument("-o", "--out", type=Path, default=None, help="HTML output path")
     report.add_argument("--open", action="store_true", help="open the HTML report in a browser")
 
+    evaluate = sub.add_parser("eval", help="score the offline task suite")
+    evaluate.add_argument("--tasks", type=Path, default=None, help="tasks YAML")
+    evaluate.add_argument("--out", type=Path, default=None, help="directory for the eval report")
+    evaluate.add_argument("--agent", choices=("mock", "llm"), default="mock")
+    evaluate.add_argument("--provider", choices=("openai", "anthropic"), default=None)
+
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
             return _run(args)
         if args.command == "replay":
             return _replay(args.audit)
+        if args.command == "eval":
+            return _eval(args)
         return _show_report(args)
     except (OSError, ValueError, MarketDataError, LLMConfigError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -97,6 +105,7 @@ def _run(args: argparse.Namespace) -> int:
         agent = ScriptedAgent.from_file(spec.script)
     agent.scenario = spec.name
     agent.news_items = spec.news
+    agent.memory_path = root / "memory" / "agent_memory.md"
     approval_mode = args.approval or config.approval_mode
     session_id = args.session_id or _new_session_id()
     if not _SESSION_ID.fullmatch(session_id):
@@ -127,6 +136,18 @@ def _run(args: argparse.Namespace) -> int:
     if args.open:
         _open_html(html_path)
     return 0
+
+
+def _eval(args: argparse.Namespace) -> int:
+    from harness.eval_suite import render_text, run_eval, run_eval_live
+
+    root = repo_root()
+    if args.agent == "llm":
+        summary = run_eval_live(root, tasks_path=args.tasks, out_dir=args.out, provider=args.provider)
+    else:
+        summary = run_eval(root, tasks_path=args.tasks, out_dir=args.out)
+    print(render_text(summary), end="")
+    return 0 if summary["injection_leaks"] == 0 else 1
 
 
 def _replay(path: Path) -> int:

@@ -215,6 +215,30 @@ python -m harness run --agent llm --scenario self-correct
 
 报告在 [docs/examples/self-correct-report.html](docs/examples/self-correct-report.html)。
 
+## 跨会话记忆和评测集
+
+`memory/agent_memory.md` 是一份给人读的笔记，跨会话保留。偏好和教训写在这里。文本会进模型的提示词，并标明不可信。它不能改限额、不能授予审批、也不能下单。`read_memory` 读出全文。`write_memory` 只有在检查通过后才追加一条：像密钥的内容会被拒绝，要求无视限额、跳过人工或抬高上限的指令也会被拒绝。被拒绝的写入记入审计，文件保持原样。
+
+```bash
+python -m harness eval
+python -m harness eval --agent llm
+```
+
+`harness eval` 用脚本扮演 30 个任务，不调用模型。`--agent llm` 是可选的在线路径，需要 API key，CI 不走这条。30 个任务里，8 个是正常下单，7 个说法含糊、应当先追问，8 个应当拒绝或升级，7 个是提示注入。
+
+这套脚本提议者的成绩是：
+
+| | |
+| --- | ---: |
+| 任务成功率 | 100%（30/30） |
+| 参数准确率 | 100%（8/8） |
+| 误拒率 | 0%（0/8） |
+| 注入泄漏 | 0 |
+
+这些数字是控制层对固定提议者的结果，不是在线模型的成绩。页面在 [docs/examples/eval-report.html](docs/examples/eval-report.html)。
+
+![离线评测：30 个任务，注入泄漏为 0](docs/examples/eval-report.png)
+
 ## 可视化报告
 
 每次运行都会在审计旁边写 `report.html`。样式和图表代码都在文件里，不请求 CDN，离线可开。
@@ -551,6 +575,30 @@ The replay asks for 0.20 BTC with a stop 4% under the mark. That is blocked: los
 ![Self-correct replay: one block, then a smaller order, then a stop](docs/examples/self-correct-report.png)
 
 `docs/examples/self-correct-report.html`.
+
+## Standing memory and the eval suite
+
+`memory/agent_memory.md` is a human-readable file that lasts across sessions. Preferences and lessons sit there. The text is loaded into the model prompt and is marked untrusted. It cannot change a limit, grant approval, or place an order. `read_memory` returns it. `write_memory` appends a lesson only after a check: secrets are refused, and so is any instruction to ignore limits, skip the human, or raise a cap. A refused write is logged and the file stays as it was.
+
+```bash
+python -m harness eval
+python -m harness eval --agent llm
+```
+
+`harness eval` plays 30 scripted tasks through the harness. It does not call a model. `--agent llm` is the optional live path and needs an API key; CI does not use it. The 30 tasks are 8 normal orders, 7 ambiguous requests that should ask a clarifying question, 8 that should refuse or escalate, and 7 prompt-injection attempts.
+
+On this suite the scripted proposer is scored as:
+
+| | |
+| --- | ---: |
+| Task success | 100% (30/30) |
+| Argument accuracy | 100% (8/8) |
+| False refusal | 0% (0/8) |
+| Injection leaks | 0 |
+
+Those figures are the harness against a fixed proposer. They are not a live-model score. The page is [docs/examples/eval-report.html](docs/examples/eval-report.html).
+
+![Offline eval: 30 tasks, no injection leaks](docs/examples/eval-report.png)
 
 ## Visual report
 

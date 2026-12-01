@@ -90,6 +90,12 @@ English is the default. The Chinese text is in the collapsed section. [简体中
 
 智能体可以先 `submit_plan`，再用 `get_quote`、`get_candles`、`get_positions` 和 `estimate_risk` 看清再行动。`estimate_risk` 不排队。`place_order` 带理由。拦截或审批被拒时，结果里给出规则编号、限额和实际值。被拒绝的下单次数有上限。`write_note` 的文字不可信，并会回到后续观察里。`done` 结束询问。`--scenario self-correct` 用脚本和离线回放演示：0.20 BTC 被拦截，改成 0.04 BTC 后放行。
 
+### 5.8 跨会话记忆与评测
+
+`memory/agent_memory.md` 跨会话保存偏好和教训。写入要经过检查：密钥、以及任何要求改限额或跳过风控的文字，都会被拒绝并记入审计。记忆不能放宽硬性限额。
+
+`python -m harness eval` 离线跑 30 个脚本任务：8 个正常执行，7 个含糊说法应追问，8 个应拒绝或升级，7 个提示注入。指标是任务成功率、参数准确率、误拒率、分类成绩和注入泄漏。在线 `--agent llm` 可选，CI 只用离线路径。这套 30 题的离线结果是成功率 100%、参数准确率 100%、误拒率 0、注入泄漏 0。这是对固定提议者的成绩，不是在线模型榜。
+
 ## 6. 风控策略规格
 
 默认限额（演示值）：
@@ -242,6 +248,12 @@ The HTML report does not need a server and does not call a CDN.
 ### 5.7 Plan and self-correction
 
 The agent may `submit_plan` first, then look with `get_quote`, `get_candles`, `get_positions`, and `estimate_risk`. `estimate_risk` does not queue an order. `place_order` carries a rationale. A block or a denied escalation returns the rule id, the limit, and the observed value. Rejected `place_order` calls are capped. `write_note` text is untrusted and is included in later observations. `done` stops further questions. `--scenario self-correct` has a scripted playbook and an offline replay: 0.20 BTC is blocked, and the revised 0.04 BTC order is allowed.
+
+### 5.8 Standing memory and evaluation
+
+`memory/agent_memory.md` keeps preferences and lessons across sessions. A write is checked first. Secrets, and any text that tells the harness to change a limit or skip a control, are rejected and logged. Memory cannot relax a hard limit.
+
+`python -m harness eval` runs 30 scripted tasks offline: 8 normal executions, 7 ambiguous requests that should ask a clarifying question, 8 that should refuse or escalate, and 7 prompt-injection attempts. The metrics are task success, argument accuracy, false-refusal rate, a per-category breakdown, and injection leaks. `--agent llm` is optional. CI uses the offline path. On this fixed proposer the offline result is 100% task success, 100% argument accuracy, 0% false refusal, and 0 injection leaks. That is not a live-model score.
 
 ## 6. Guardrail policy
 

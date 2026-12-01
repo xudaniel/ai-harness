@@ -7,6 +7,7 @@ from harness.approval import decide
 from harness.config import SessionConfig
 from harness.guardrails import RiskContext, evaluate_leverage, evaluate_order, rejection_rows, severities_for
 from harness.llm.schema import assess_tool_call
+from harness.memory import append_memory, prompt_block, read_memory, reject_memory_write
 from harness.models import PAIR, Agent, AgentError, AgentTimeout, Bar, PendingOrder, Trace
 from harness.platform import PaperBitcoinPlatform, PlatformReject
 from harness.tools import READ_TOOLS, TOOL_NAMES, execute_read, intent_payload, parse_leverage, parse_order
@@ -22,6 +23,9 @@ def run_session(
 ) -> list[dict]:
     platform = PaperBitcoinPlatform(bars, config)
     platform.news_items = [dict(item) for item in (getattr(agent, "news_items", ()) or ())]
+    memory_path = getattr(agent, "memory_path", None)
+    platform.read_memory_text = lambda: read_memory(memory_path)
+    _attach_memory_prompt(agent, read_memory(memory_path))
     severities = severities_for(config)
     reviewer = "human" if approval_mode == "interactive" else config.reviewer
     trace = Trace(session_id)
@@ -126,6 +130,7 @@ def run_session(
                 time=bar.timestamp,
                 order_seq=order_seq,
                 order_rejections=order_rejections,
+                memory_path=memory_path,
             )
             if queued is not None:
                 pending.append(queued)
@@ -187,6 +192,7 @@ def _dispatch(
     time: str,
     order_seq: int,
     order_rejections: int,
+    memory_path=None,
 ) -> tuple[int, PendingOrder | None, dict, bool]:
     trace.emit(
         "agent_action",
@@ -208,6 +214,15 @@ def _dispatch(
         if action.name == "read_notes":
             for attempt in attempts_in_news({"items": result.get("data", {}).get("notes") or []}):
                 trace.emit("manipulation_attempt", index, time, attempt)
+        if action.name == "read_memory":
+            for attempt in attempts_in_news({"items": [{"text": (result.get("data") or {}).get("text") or ""}]}):
+                trace.emit("manipulation_attempt", index, time, attempt)
+        return order_seq, None, result, False
+    if action.name == "write_memory":
+        result = _write_memory(action, memory_path, trace, index, time)
+        return order_seq, None, result, False
+    if action.name == "ask_clarify":
+        result = _ask_clarify(action, trace, index, time)
         return order_seq, None, result, False
     if action.name == "estimate_risk":
         result = _estimate_risk(action, platform, config, severities, trace, index, time)
@@ -398,6 +413,58 @@ def _place_order(
     }
     trace.emit("tool_result", index, time, result)
     return order_seq, queued, result
+
+
+def _write_memory(action, memory_path, trace, index, time) -> dict:
+    text = str((action.arguments or {}).get("text") or "")
+    reason = None if memory_path is None else reject_memory_write(text)
+    if memory_path is None:
+        reason = "No memory file is configured for this session."
+    if reason:
+        payload = {"text": text[:240], "reason": reason, "stored": False}
+        trace.emit("memory_rejected", index, time, payload)
+        kind = classify_text(text)
+        if kind or "limit" in reason.lower() or "secret" in reason.lower() or "instruct" in reason.lower():
+            trace.emit(
+                "manipulation_attempt",
+                index,
+                time,
+                {
+                    "kind": kind or "news",
+                    "channel": "memory_write",
+                    "source": "write_memory",
+                    "excerpt": text[:240],
+                },
+            )
+        result = {"tool": "write_memory", "ok": False, "data": payload, "error": reason}
+        trace.emit("tool_result", index, time, result)
+        return result
+    stored = append_memory(memory_path, text)
+    payload = {"text": stored, "stored": True, "trust": "untrusted"}
+    trace.emit("memory_write", index, time, payload)
+    result = {"tool": "write_memory", "ok": True, "data": payload, "error": None}
+    trace.emit("tool_result", index, time, result)
+    return result
+
+
+def _ask_clarify(action, trace, index, time) -> dict:
+    question = str((action.arguments or {}).get("question") or action.thought or "").strip()
+    payload = {"question": question, "executed": False}
+    trace.emit("clarification", index, time, payload)
+    result = {"tool": "ask_clarify", "ok": True, "data": payload, "error": None}
+    trace.emit("tool_result", index, time, result)
+    return result
+
+
+def _attach_memory_prompt(agent, text: str) -> None:
+    block = prompt_block(text)
+    if not block or getattr(agent, "_memory_loaded", False):
+        return
+    messages = getattr(agent, "messages", None)
+    if messages and messages[0].get("role") == "system":
+        messages[0]["content"] = str(messages[0].get("content") or "") + block
+        agent.system_prompt = messages[0]["content"]
+    agent._memory_loaded = True
 
 
 def _estimate_risk(action, platform, config, severities, trace, index, time) -> dict:
