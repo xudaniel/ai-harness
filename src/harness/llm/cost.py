@@ -48,3 +48,20 @@ def uses_placeholder_price(model: str) -> bool:
 
 def priced_model(model: str) -> bool:
     return model in _RATES
+
+
+def price_basis(model: str) -> str:
+    """Where a cost figure comes from: override, placeholder, list, or unknown.
+
+    An unknown model is priced at the default rate. The benchmark labels that
+    figure instead of passing it off as the model's price.
+    """
+    if os.environ.get("HARNESS_LLM_PRICE_INPUT_PER_MILLION") and os.environ.get(
+        "HARNESS_LLM_PRICE_OUTPUT_PER_MILLION"
+    ):
+        return "override"
+    if model in _PLACEHOLDER_MODELS:
+        return "placeholder"
+    if model in _RATES:
+        return "list"
+    return "unknown"

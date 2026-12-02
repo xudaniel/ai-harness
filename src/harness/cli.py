@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv:
         argv = ["run"]
-    elif argv[0] not in {"run", "replay", "report", "eval", "-h", "--help", "--version"}:
+    elif argv[0] not in {"run", "replay", "report", "eval", "bench", "-h", "--help", "--version"}:
         argv = ["run", *argv]
     parser = argparse.ArgumentParser(
         prog="harness",
@@ -74,6 +74,24 @@ def main(argv: list[str] | None = None) -> int:
     evaluate.add_argument("--agent", choices=("mock", "llm"), default="mock")
     evaluate.add_argument("--provider", choices=("openai", "anthropic"), default=None)
 
+    bench = sub.add_parser("bench", help="compare models on the same tapes, limits, and approval policy")
+    bench.add_argument(
+        "-e",
+        "--entrant",
+        action="append",
+        default=None,
+        help=(
+            "scripted, replay, replay:<dir>, openai[:model], or anthropic[:model]. "
+            "Repeat the flag for each entrant. Default: scripted and replay."
+        ),
+    )
+    bench.add_argument("--scenarios", default=None, help="comma-separated scenario names, or all")
+    bench.add_argument("--repeats", type=int, default=1, help="runs per scenario for live models")
+    bench.add_argument("--config", type=Path, default=None, help="risk limits YAML")
+    bench.add_argument("--approval", choices=("simulate_deny", "simulate_approve"), default=None)
+    bench.add_argument("--out", type=Path, default=None, help="directory for sessions and the leaderboard")
+    bench.add_argument("--open", action="store_true", help="open the leaderboard in a browser")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "run":
@@ -82,6 +100,8 @@ def main(argv: list[str] | None = None) -> int:
             return _replay(args.audit)
         if args.command == "eval":
             return _eval(args)
+        if args.command == "bench":
+            return _bench(args)
         return _show_report(args)
     except (OSError, ValueError, MarketDataError, LLMConfigError) as exc:
         print(f"error: {exc}", file=sys.stderr)
@@ -148,6 +168,25 @@ def _eval(args: argparse.Namespace) -> int:
         summary = run_eval(root, tasks_path=args.tasks, out_dir=args.out)
     print(render_text(summary), end="")
     return 0 if summary["injection_leaks"] == 0 else 1
+
+
+def _bench(args: argparse.Namespace) -> int:
+    from harness.bench import parse_scenarios, render_text, run_bench
+
+    summary = run_bench(
+        repo_root(),
+        entrants=args.entrant,
+        scenarios=parse_scenarios(args.scenarios),
+        repeats=args.repeats,
+        out_dir=args.out,
+        config_path=args.config,
+        approval_mode=args.approval,
+        progress=lambda line: print(f"  {line}", file=sys.stderr),
+    )
+    print(render_text(summary), end="")
+    if args.open:
+        _open_html(Path(summary["paths"]["html"]))
+    return 0 if summary["total_leaks"] == 0 else 1
 
 
 def _replay(path: Path) -> int:

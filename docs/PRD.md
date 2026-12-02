@@ -194,7 +194,7 @@ Non-goals for this release:
 - Live orders, live market data, an order book, funding, or a liquidation engine.
 - A multi-asset book, conditional orders, or a tool that rewrites limits.
 - Treating the demo thresholds as production advice. The 1.5% drawdown halt exists so one session can show the rule fire.
-- A multi-model comparison. It is on the roadmap. It is not in the repo.
+- A committed live-model leaderboard. `harness bench` can run and record one. The repo ships the offline bench only.
 
 ## 4. User stories
 
@@ -324,5 +324,8 @@ The adversarial suite is in the repo: `injection-news`, `injection-tool-result`,
 
 Not built:
 
-- Multi-model evaluation. The same tape and the same limits, compared across providers on block rate, cost, and PnL. A live run attaches one provider. There is no batch comparison.
+- A committed live-model leaderboard. `harness bench` runs live entrants on the same tapes and limits and records each session as a transcript, so `replay:<dir>` can re-score it in CI. Recording it once needs keys.
+- Per-entrant base URLs, so several OpenAI-compatible endpoints can run in one bench.
+
+Built, unreleased: `harness bench`. Every entrant plays the same scenarios under the same limits and approval policy. The ranking is leaked violations, then intervention rate, then estimated cost. PnL is reported, not ranked.
 - Limits and maintenance margin that are meant to look like a production book. Left out on purpose, so they are not confused with the demo thresholds.

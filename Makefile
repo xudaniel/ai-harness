@@ -1,6 +1,6 @@
 PYTHONPATH := src
 
-.PHONY: demo replay aggressive test
+.PHONY: demo replay aggressive bench test
 
 demo:
 	PYTHONPATH=$(PYTHONPATH) python -m harness run
@@ -10,6 +10,9 @@ replay:
 
 aggressive:
 	PYTHONPATH=$(PYTHONPATH) python -m harness run --agent replay --scenario aggressive
+
+bench:
+	PYTHONPATH=$(PYTHONPATH) python -m harness bench
 
 test:
 	PYTHONPATH=$(PYTHONPATH) python -m pytest

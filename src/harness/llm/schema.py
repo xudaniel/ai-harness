@@ -5,6 +5,8 @@ Malformed calls and unknown tools fail here, in the harness, and are never execu
 
 from __future__ import annotations
 
+import math
+
 TOOL_SCHEMAS: dict[str, dict] = {
     "get_price": {
         "type": "object",
@@ -247,6 +249,9 @@ def validate_schema(schema: dict, value: object, path: str = "$") -> str | None:
                 if error:
                     return error
     if isinstance(value, (int, float)) and not isinstance(value, bool):
+        # JSON has no NaN or Infinity, but Python's json module parses both. Refuse them here.
+        if isinstance(value, float) and not math.isfinite(value):
+            return f"{path} must be a finite number."
         if "minimum" in schema and value < schema["minimum"]:
             return f"{path} must be >= {schema['minimum']}."
         if "exclusiveMinimum" in schema and value <= schema["exclusiveMinimum"]:

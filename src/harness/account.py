@@ -48,7 +48,7 @@ def is_risk_reducing(position_qty: float, side: str, quantity: float) -> bool:
     Flat is reducing. A flip into a smaller short or long is still a new risk, so it
     stays on the full guardrail path.
     """
-    if abs(position_qty) < 1e-12 or quantity <= 0:
+    if abs(position_qty) < 1e-12 or not math.isfinite(quantity) or quantity <= 0:
         return False
     signed = quantity if side == "BUY" else -quantity
     new_qty = round_btc(position_qty + signed)
