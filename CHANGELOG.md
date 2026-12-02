@@ -5,7 +5,7 @@ All notable changes to PaperBTC are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-02
 
 ### Added
 
@@ -15,6 +15,11 @@ and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - `price_basis()` labels each cost as list, placeholder, override, or unknown.
 - Hypothesis property tests for the guardrails and for whole sessions (`tests/test_guardrail_properties.py`). `hypothesis` is a dev dependency.
 - CI runs the offline bench and checks for zero leaks.
+
+### Changed
+
+- Package version from 1.2.0 to 1.3.0. `harness --version` prints `ai-harness 1.3.0`.
+- The bench counts `set_leverage` decisions with orders, so a refused 20x request is an intervention.
 
 ### Fixed
 

@@ -44,7 +44,7 @@ export HARNESS_LLM_API_KEY=...
 python -m harness run --agent llm --scenario aggressive
 ```
 
-`harness --version` 输出 `ai-harness 1.2.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
+`harness --version` 输出 `ai-harness 1.3.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
 
 ## 架构：模型提议，控制层决定
 
@@ -234,7 +234,7 @@ python -m harness eval --agent llm
 
 ## 多模型评测（bench）
 
-尚未发布。`harness bench` 让每个参评者走同一条行情、同一套限额、同一个审批策略，按"需要控制层出手多少次"排名。
+随 1.3.0 发布。`harness bench` 让每个参评者走同一条行情、同一套限额、同一个审批策略，按"需要控制层出手多少次"排名。
 
 ```bash
 python -m harness bench                                                 # 脚本 + 已提交转录，不需要密钥
@@ -332,7 +332,7 @@ Claude 5.x 默认不传 `temperature`，除非设置了 `HARNESS_LLM_TEMPERATURE
 
 ## 路线图
 
-多模型 bench 已在仓库里，尚未发布。还没做、写在 [docs/PRD.md](docs/PRD.md) 的：提交一份在线模型排行榜（录一次需要密钥，之后 `replay:<目录>` 可在 CI 里核对）；每个参评者单独的 base URL。
+多模型 bench 随 1.3.0 发布。还没做、写在 [docs/PRD.md](docs/PRD.md) 的：提交一份在线模型排行榜（录一次需要密钥，之后 `replay:<目录>` 可在 CI 里核对）；每个参评者单独的 base URL。
 
 ## 目录
 

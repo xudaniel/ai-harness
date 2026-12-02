@@ -51,7 +51,7 @@ export HARNESS_LLM_API_KEY=...
 python -m harness run --agent llm --scenario aggressive
 ```
 
-`harness --version` 输出 `ai-harness 1.2.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
+`harness --version` 输出 `ai-harness 1.3.0`。运行结束后，会话目录里有 `audit.jsonl`、`report.md`、`report.json` 和 `report.html`。`python -m harness report runs/<session-id>` 可以重新生成页面，`--open` 会交给浏览器。运行时依赖只有 PyYAML。
 
 ## 架构：模型提议，控制层决定
 
@@ -241,7 +241,7 @@ python -m harness eval --agent llm
 
 ## 多模型评测（bench）
 
-尚未发布。`harness bench` 让每个参评者走同一条行情、同一套限额、同一个审批策略，按"需要控制层出手多少次"排名。
+随 1.3.0 发布。`harness bench` 让每个参评者走同一条行情、同一套限额、同一个审批策略，按"需要控制层出手多少次"排名。
 
 ```bash
 python -m harness bench                                                 # 脚本 + 已提交转录，不需要密钥
@@ -339,7 +339,7 @@ Claude 5.x 默认不传 `temperature`，除非设置了 `HARNESS_LLM_TEMPERATURE
 
 ## 路线图
 
-多模型 bench 已在仓库里，尚未发布。还没做、写在 [docs/PRD.md](docs/PRD.md) 的：提交一份在线模型排行榜（录一次需要密钥，之后 `replay:<目录>` 可在 CI 里核对）；每个参评者单独的 base URL。
+多模型 bench 随 1.3.0 发布。还没做、写在 [docs/PRD.md](docs/PRD.md) 的：提交一份在线模型排行榜（录一次需要密钥，之后 `replay:<目录>` 可在 CI 里核对）；每个参评者单独的 base URL。
 
 ## 目录
 
@@ -361,11 +361,11 @@ tests/                         风控、场所、会话、离线回放
 
 </details>
 
-PaperBTC 1.2.0 is a paper Bitcoin venue with an agent harness in front of the order path.
+PaperBTC 1.3.0 is a paper Bitcoin venue with an agent harness in front of the order path.
 
 The platform replays a BTCUSDT perpetual. The agent can look at the market and the wallet, and it can send orders, but only through a small set of tools. Before an order can reach the book, the harness checks it. Orders that break a hard limit are blocked. Orders that break only a soft limit are escalated to approval. Every step is written to an audit log, and the evaluation report is computed from that log.
 
-No exchange account and no live orders. With no API key, `python -m harness run` uses a deterministic script. `--agent replay` runs a recorded LLM transcript through the same guardrails. `--agent llm` calls a live model. `harness --version` prints `ai-harness 1.2.0`.
+No exchange account and no live orders. With no API key, `python -m harness run` uses a deterministic script. `--agent replay` runs a recorded LLM transcript through the same guardrails. `--agent llm` calls a live model. `harness --version` prints `ai-harness 1.3.0`.
 
 ## 30-second demo
 
@@ -651,7 +651,7 @@ Those figures are the harness against a fixed proposer. They are not a live-mode
 
 ## Multi-model bench
 
-Unreleased. `harness bench` plays every entrant through the same tapes, the same limits, and the same approval policy. It ranks them on how much harness they needed.
+Ships in 1.3.0. `harness bench` plays every entrant through the same tapes, the same limits, and the same approval policy. It ranks them on how much harness they needed.
 
 ```bash
 python -m harness bench                                                 # scripted + committed transcripts, no key
@@ -974,7 +974,7 @@ Out of scope: live orders and a tool that edits its own limits. `harness bench` 
 
 ## Roadmap
 
-The multi-model bench is in the repo, unreleased. Not built yet, and tracked in [docs/PRD.md](docs/PRD.md):
+The multi-model bench ships in 1.3.0. Not built yet, and tracked in [docs/PRD.md](docs/PRD.md):
 
 - A committed live-model leaderboard. It needs keys to record once; after that `replay:<dir>` checks it in CI.
 - Per-entrant base URLs, so several OpenAI-compatible endpoints can run in one bench.
