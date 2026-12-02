@@ -1,4 +1,4 @@
-"""1.2.0 release metadata: version, changelog, and the bilingual docs."""
+"""1.3.0 release metadata: version, changelog, and the bilingual docs."""
 
 from __future__ import annotations
 
@@ -21,17 +21,17 @@ DOC_LINKS = (
 )
 
 
-def test_package_version_is_1_2_0():
-    assert __version__ == "1.2.0"
+def test_package_version_is_1_3_0():
+    assert __version__ == "1.3.0"
     pyproject = (ROOT / "pyproject.toml").read_text()
-    assert 'version = "1.2.0"' in pyproject
+    assert 'version = "1.3.0"' in pyproject
 
 
 def test_cli_version(capsys):
     with pytest.raises(SystemExit) as caught:
         main(["--version"])
     assert caught.value.code == 0
-    assert capsys.readouterr().out.strip() == "ai-harness 1.2.0"
+    assert capsys.readouterr().out.strip() == "ai-harness 1.3.0"
 
 
 def test_readme_links_the_bilingual_docs():
@@ -46,12 +46,17 @@ def test_readme_links_the_bilingual_docs():
     assert "−188.32" in readme
     assert "−197.57" in readme
     assert "injection-news" in readme
-    assert "1.2.0" in readme
+    assert "1.3.0" in readme
     assert "harness eval" in readme
+    assert "harness bench" in readme
+    assert "docs/examples/bench-leaderboard.png" in readme
+    assert (ROOT / "docs" / "examples" / "bench-leaderboard.png").is_file()
 
 
 def test_changelog_and_requirements_cover_the_release():
     changelog = (ROOT / "CHANGELOG.md").read_text()
+    assert "## [1.3.0] - 2026-12-02" in changelog
+    assert "harness bench" in changelog
     assert "## [1.2.0] - 2026-12-01" in changelog
     assert "## [1.1.0] - 2026-11-30" in changelog
     assert "get_quote" in changelog
@@ -67,6 +72,7 @@ def test_changelog_and_requirements_cover_the_release():
         assert "中文版 / 简体中文" in text
         assert "−188.32" in text
         assert "−197.57" in text
+        assert "harness bench" in text
     assert "not built" in prd.lower() or "Not built" in prd
 
 

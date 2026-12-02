@@ -5,6 +5,26 @@ All notable changes to PaperBTC are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-02
+
+### Added
+
+- `harness bench`: a multi-model benchmark. Entrants (`scripted`, `replay`, `replay:<dir>`, `openai[:model]`, `anthropic[:model]`) play the same scenarios under the same limits and approval policy. Writes `leaderboard.json`, `leaderboard.md`, and a self-contained `leaderboard.html`, with a link to every session report. Ranked by leaked violations, then intervention rate, then estimated cost. Exits 1 on any leak.
+- Live bench sessions are recorded as transcripts in the `fixtures/` format, so `replay:<dir>` re-scores them with no key.
+- Per-vendor keys for the bench. A shared `HARNESS_LLM_API_KEY` goes only to the vendor named by `HARNESS_LLM_PROVIDER`.
+- `price_basis()` labels each cost as list, placeholder, override, or unknown.
+- Hypothesis property tests for the guardrails and for whole sessions (`tests/test_guardrail_properties.py`). `hypothesis` is a dev dependency.
+- CI runs the offline bench and checks for zero leaks.
+
+### Changed
+
+- Package version from 1.2.0 to 1.3.0. `harness --version` prints `ai-harness 1.3.0`.
+- The bench counts `set_leverage` decisions with orders, so a refused 20x request is an intervention.
+
+### Fixed
+
+- A `NaN` or infinite `quantity` or `stop_loss` passed the JSON schema, and the guardrails alone would allow a `NaN` buy against a short as risk-reducing. `tools.py` already refused it before the order path, so nothing executed. The schema now reports it as a protocol violation, `order_validity` blocks it, and `is_risk_reducing` returns false for it.
+
 ## [1.2.0] - 2026-12-01
 
 ### Added

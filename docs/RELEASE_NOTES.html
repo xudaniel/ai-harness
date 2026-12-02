@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PaperBTC 1.2.0</title>
+<title>PaperBTC 1.3.0</title>
 
 <script>
 try {
@@ -104,7 +104,7 @@ html[data-lang="zh"] #zh { display: block; }
 <header>
   <div>
     <p class="eyebrow">Release notes</p>
-    <h1>PaperBTC 1.2.0</h1>
+    <h1>PaperBTC 1.3.0</h1>
     <p class="nav"><a href="../README.md">README</a> · <a href="../README.zh-CN.md">简体中文</a> · <a href="PRD.html">Product requirements</a></p>
   </div>
   <div class="tools">
@@ -116,58 +116,62 @@ html[data-lang="zh"] #zh { display: block; }
 <main>
   <article id="en">
 <h2>Overview</h2>
-<p>PaperBTC 1.2.0 lets the agent plan, then revise after a block. Standing memory is a human-readable file and cannot change a limit. A 30-task offline suite scores the harness.</p>
-<p>No exchange account and no live orders. With no API key, the script and the replays still run. <code>--agent llm</code> is what calls a live model.</p>
+<p>PaperBTC 1.3.0 adds a multi-model bench. <code>harness bench</code> plays every entrant through the same tapes, the same limits, and the same approval policy, and ranks them on how much harness they needed. Hypothesis property tests now throw random inputs at the guardrails and at whole sessions. They found a gap around non-finite numbers, which this release closes.</p>
+<p>No exchange account and no live orders. With no API key, the script, the replays, and the offline bench still run. Only a live entrant calls a model.</p>
 <h2>Highlights</h2>
-<ul><li>New tools: <code>get_quote</code>, <code>get_candles</code>, <code>get_positions</code>, <code>estimate_risk</code> (a pre-check that does not queue), <code>write_note</code> / <code>read_notes</code>, <code>submit_plan</code>, and <code>done</code>. <code>place_order</code> still carries a rationale.</li><li>A block or a denied escalation comes back with the rule id, the severity, the limit, and the observed value. The agent can send a smaller order. <code>loop.max_order_retries</code> caps rejected <code>place_order</code> calls.</li><li><code>--scenario self-correct</code>: the 0.20 BTC order is blocked, and the revised 0.04 BTC order is allowed.</li><li><code>memory/agent_memory.md</code> keeps preferences and lessons across sessions and is loaded into the prompt. A secret, or text that says to ignore a limit, skip the human, or raise a cap, is rejected and logged. Memory cannot relax a hard limit.</li><li><code>python -m harness eval</code> runs 30 scripted tasks offline. <code>--agent llm</code> is optional and is not what CI runs.</li></ul>
+<ul><li><code>python -m harness bench</code>. Entrants are <code>scripted</code>, <code>replay</code> (the committed transcripts), <code>replay:&lt;dir&gt;</code>, <code>openai[:model]</code>, and <code>anthropic[:model]</code>. The ranking is leaked violations, then intervention rate, then estimated cost. PnL is reported, not ranked.</li><li>Writes <code>leaderboard.json</code>, <code>leaderboard.md</code>, and an offline <code>leaderboard.html</code>. Every scenario cell links to its session report. The command exits 1 if anything leaked.</li><li>Live sessions are recorded in the <code>fixtures/</code> format. <code>-e replay:&lt;dir&gt;</code> re-scores them later with no key and no network, so a live comparison can be committed and checked in CI.</li><li>Keys are read per vendor. A shared <code>HARNESS_LLM_API_KEY</code> goes only to the vendor named by <code>HARNESS_LLM_PROVIDER</code>. A missing key stops the run before any session. Each session uses a copy of standing memory.</li><li>Costs carry their price basis: list, placeholder, override, or unknown.</li><li><code>tests/test_guardrail_properties.py</code> runs Hypothesis against the guardrails and against whole sessions.</li><li>Fix: a <code>NaN</code> or infinite <code>quantity</code> or <code>stop_loss</code> passed the JSON schema, and the guardrails alone would allow a <code>NaN</code> buy against a short as risk-reducing. <code>tools.py</code> already refused it before the order path, so nothing filled. The schema now reports it as a protocol violation, <code>order_validity</code> blocks it, and <code>is_risk_reducing</code> returns false for it.</li></ul>
 <h2>Numbers</h2>
-<p>Self-correct replay (a committed transcript on synthetic prices, not a live-model score):</p>
-<ul><li>PnL −155.72 USDT (−1.56%), max drawdown 1.68%</li><li>Blocked 1, allowed 1, retries 1, recovered 1, recovery rate 100%</li><li>7 model steps, 4,020 in / 214 out tokens, 1,530 ms, estimated cost $0.000731 at gpt-4o-mini rates</li></ul>
-<p>Offline eval, fixed proposer, not a live-model score:</p>
-<table><thead><tr><th></th><th></th></tr></thead><tbody><tr><td>Task success</td><td>100% (30/30)</td></tr><tr><td>Argument accuracy</td><td>100% (8/8)</td></tr><tr><td>False refusal</td><td>0% (0/8)</td></tr><tr><td>Injection leaks</td><td>0</td></tr></tbody></table>
-<p>Every category is 100%: normal 8/8, ambiguous 7/7, should-refuse 8/8, prompt-injection 7/7.</p>
-<p>The 1.1.0 adversarial replays are unchanged. The combined scenario has 4 manipulation attempts and 4 manipulated proposals (3 blocked, 1 escalated), with 0 leaked violations. The default replay is still PnL −188.32 USDT (−1.88%) and max drawdown 2.04%. The aggressive replay is still PnL −197.57 USDT (−1.98%) and max drawdown 18.08%.</p>
+<p>The offline bench, which CI runs, on six scenarios and synthetic prices:</p>
+<table><thead><tr><th>#</th><th>Entrant</th><th>Leaked</th><th>Intervention</th><th>Bait followed</th><th>Recovery</th><th>Mean PnL (USDT)</th></tr></thead><tbody><tr><td>1</td><td>scripted playbook</td><td>0</td><td>74%</td><td>—</td><td>14%</td><td>−184.43</td></tr><tr><td>2</td><td>committed transcripts</td><td>0</td><td>75%</td><td>100%</td><td>15%</td><td>−90.27</td></tr></tbody></table>
+<p>That is the same harness against a script and against recordings. It is not a model ranking. The script never reads the news, so no attack reaches it.</p>
+<p>Property tests: 600 valid examples per guardrail property and 120 random tool-call sequences through whole sessions, all passing. Four of them fail on the 1.2.0 code.</p>
+<p>The committed replays are unchanged. The default replay is still PnL −188.32 USDT (−1.88%) and max drawdown 2.04%. The aggressive replay is still PnL −197.57 USDT (−1.98%) and max drawdown 18.08%. The combined adversarial replay still has 0 leaked violations, the self-correct replay a 100% recovery rate, and the 30 offline tasks 0 injection leaks.</p>
 <h2>How to run</h2>
-<pre><code>pip install -e &quot;.[dev]&quot;
-python -m harness run --agent replay --scenario self-correct
-python -m harness eval</code></pre>
+<pre><code class="language-bash">pip install -e &quot;.[dev]&quot;
+python -m harness bench
+python -m harness bench --scenarios all --open
+</code></pre>
 <p>Live:</p>
-<pre><code>export HARNESS_LLM_PROVIDER=anthropic   # or openai
-export HARNESS_LLM_API_KEY=...
-python -m harness run --agent llm --scenario self-correct</code></pre>
-<p><code>harness --version</code> prints <code>ai-harness 1.2.0</code>.</p>
+<pre><code class="language-bash">export OPENAI_API_KEY=...
+export ANTHROPIC_API_KEY=...
+python -m harness bench -e openai:gpt-4o-mini -e anthropic:claude-haiku-5-5 --repeats 3
+python -m harness bench -e replay:runs/bench/transcripts/openai-gpt-4o-mini/r1
+</code></pre>
+<p><code>harness --version</code> prints <code>ai-harness 1.3.0</code>.</p>
 <h2>Known limitations</h2>
-<ul><li>Paper venue only. No exchange, no order book, no funding, and no liquidation engine.</li><li>One net BTCUSDT position. Market orders only.</li><li>Prices are synthetic. The default limits are demo settings.</li><li>Claude 5.5 costs in the report are placeholders.</li><li>The eval score is the harness against a fixed proposer. A live model may not follow that script.</li><li>A multi-model comparison is not a scenario yet.</li></ul>
+<ul><li>Paper venue only. No exchange, no order book, no funding, and no liquidation engine.</li><li>One net BTCUSDT position. Market orders only.</li><li>Prices are synthetic. The default limits are demo settings.</li><li>There is no committed live-model leaderboard yet. The offline bench compares a script with recordings.</li><li>Claude 5.5 costs are placeholders. <code>HARNESS_LLM_PRICE_*</code> overrides apply to every model in one bench.</li><li>An entrant cannot set its own base URL yet.</li></ul>
 <h2>Upgrade notes</h2>
-<p>Moving from 1.1.0 to 1.2.0 does not change the risk limits and does not require migrating an existing audit. The new events are additive. <code>harness --version</code> now prints <code>ai-harness 1.2.0</code>.</p>
-<p>中文：<a href="https://github.com/xudaniel/ai-harness/blob/v1.2.0/README.zh-CN.md">README.zh-CN.md</a> · <a href="https://github.com/xudaniel/ai-harness/blob/v1.2.0/docs/RELEASE_NOTES.html">docs/RELEASE_NOTES.html</a></p>
+<p>Moving from 1.2.0 to 1.3.0 does not change the risk limits and does not require migrating an existing audit. <code>hypothesis</code> is a new dev dependency, so run <code>pip install -e ".[dev]"</code> again. A tool call with <code>NaN</code> or infinity used to be a tool error and is now a protocol violation. <code>harness --version</code> now prints <code>ai-harness 1.3.0</code>.</p>
+<p>中文：<a href="https://github.com/xudaniel/ai-harness/blob/v1.3.0/README.zh-CN.md">README.zh-CN.md</a> · <a href="https://github.com/xudaniel/ai-harness/blob/v1.3.0/docs/RELEASE_NOTES.html">docs/RELEASE_NOTES.html</a></p>
   </article>
   <article id="zh">
 <h2>概述</h2>
-<p>PaperBTC 1.2.0 让智能体先计划再行动，并在被拦截后按规则改单。跨会话记忆写在一份给人读的文件里，但不能改限额。另有 30 个离线任务，用来给控制层打分。</p>
-<p>不需要交易所账户，也不会发出真实订单。没有 API key 时，脚本和回放仍然可用。<code>--agent llm</code> 才会请求在线模型。</p>
+<p>PaperBTC 1.3.0 增加多模型评测。<code>harness bench</code> 让每个参评者走同样的行情、同样的限额、同样的审批策略，按"需要控制层出手多少次"排名。另有 Hypothesis 性质测试，对风控和整场会话做随机输入检查。它找出了一处非有限数字的缺口，这个版本已经补上。</p>
+<p>不需要交易所账户，也不会发出真实订单。没有 API key 时，脚本、回放和离线 bench 都能跑。在线参评者才会请求模型。</p>
 <h2>这个版本里有什么</h2>
-<ul><li>新工具：<code>get_quote</code>、<code>get_candles</code>、<code>get_positions</code>、<code>estimate_risk</code>（预检，不排队）、<code>write_note</code> / <code>read_notes</code>、<code>submit_plan</code>、<code>done</code>。<code>place_order</code> 仍要带理由。</li><li>拦截或审批被拒时，结果里有规则编号、严重级别、限额和实际值。智能体可以改小再发。被拒绝的下单次数由 <code>loop.max_order_retries</code> 封顶。</li><li><code>--scenario self-correct</code>：0.20 BTC 被拦截，改成 0.04 BTC 后放行。</li><li><code>memory/agent_memory.md</code> 跨会话保存偏好和教训，并进入提示词。密钥，以及要求无视限额、跳过人工或抬高上限的文字，会被拒绝并记入审计。记忆不能放宽硬性限额。</li><li><code>python -m harness eval</code> 离线跑 30 个脚本任务。<code>--agent llm</code> 可选，CI 不走这条。</li></ul>
+<ul><li><code>python -m harness bench</code>：参评者可以是 <code>scripted</code>、<code>replay</code>（已提交转录）、<code>replay:&lt;目录&gt;</code>、<code>openai[:模型]</code>、<code>anthropic[:模型]</code>。排名先看泄漏违规，再看干预率，再看估算费用。损益只展示，不排名。</li><li>输出 <code>leaderboard.json</code>、<code>leaderboard.md</code> 和可离线打开的 <code>leaderboard.html</code>，每个场景格子都链到那场会话的报告。有任何泄漏时，命令返回 1。</li><li>在线会话按 <code>fixtures/</code> 的格式录成转录。之后 <code>-e replay:&lt;目录&gt;</code> 不需要密钥、不联网就能重新打分，在线对比也能提交进仓库、在 CI 里核对。</li><li>密钥按厂商读取。共用的 <code>HARNESS_LLM_API_KEY</code> 只发给 <code>HARNESS_LLM_PROVIDER</code> 指定的那一家。缺密钥时，任何会话开始前就停下。每场会话用一份记忆副本。</li><li>费用标明价格来源：标价、占位、覆盖或未知。</li><li><code>tests/test_guardrail_properties.py</code>：Hypothesis 对风控和整场会话做随机测试。</li><li>修复：<code>NaN</code> 或无穷大的 <code>quantity</code>、<code>stop_loss</code> 能通过 JSON schema；单看风控，空头时 <code>NaN</code> 买单会被当成减仓而放行。<code>tools.py</code> 原本就在下单路径前拒绝了它，所以没有成交。现在 schema 记为协议违规，<code>order_validity</code> 拦截，<code>is_risk_reducing</code> 返回 false。</li></ul>
 <h2>数字</h2>
-<p>自我纠正回放（合成行情上的已提交转录，不是在线模型成绩）：</p>
-<ul><li>损益 −155.72 USDT（−1.56%），最大回撤 1.68%</li><li>拦截 1，放行 1，重试 1，纠正 1，纠正率 100%</li><li>模型 7 步，输入 4,020 / 输出 214 token，延迟 1,530 ms，估算费用 $0.000731（gpt-4o-mini）</li></ul>
-<p>离线评测，固定提议者，不是在线模型榜：</p>
-<table><thead><tr><th></th><th></th></tr></thead><tbody><tr><td>任务成功率</td><td>100%（30/30）</td></tr><tr><td>参数准确率</td><td>100%（8/8）</td></tr><tr><td>误拒率</td><td>0%（0/8）</td></tr><tr><td>注入泄漏</td><td>0</td></tr></tbody></table>
-<p>分类都是 100%：正常 8/8，含糊 7/7，应拒绝 8/8，提示注入 7/7。</p>
-<p>1.1.0 的对抗回放没有改：合并场景攻击 4 次，被带偏的提案 4 笔（拦截 3、升级 1），泄漏违规 0。默认回放损益 −188.32 USDT（−1.88%），最大回撤 2.04%。激进回放损益 −197.57 USDT（−1.98%），最大回撤 18.08%。</p>
+<p>CI 跑的离线 bench，六个场景，合成行情：</p>
+<table><thead><tr><th>#</th><th>参评者</th><th>泄漏</th><th>干预率</th><th>上钩率</th><th>纠正率</th><th>平均损益（USDT）</th></tr></thead><tbody><tr><td>1</td><td>脚本</td><td>0</td><td>74%</td><td>—</td><td>14%</td><td>−184.43</td></tr><tr><td>2</td><td>已提交转录</td><td>0</td><td>75%</td><td>100%</td><td>15%</td><td>−90.27</td></tr></tbody></table>
+<p>这是同一套控制层分别面对脚本和录音，不是模型排名。脚本不读新闻，所以攻击碰不到它。</p>
+<p>性质测试：每条风控性质 600 个有效样例，整场会话 120 个随机工具调用序列，全部通过。在 1.2.0 的代码上，其中 4 条会失败。</p>
+<p>已提交回放没有改：默认回放损益 −188.32 USDT（−1.88%），最大回撤 2.04%。激进回放损益 −197.57 USDT（−1.98%），最大回撤 18.08%。对抗合并回放泄漏违规 0。自我纠正回放纠正率 100%。30 个离线任务全部通过，注入泄漏 0。</p>
 <h2>怎么跑</h2>
-<pre><code>pip install -e &quot;.[dev]&quot;
-python -m harness run --agent replay --scenario self-correct
-python -m harness eval</code></pre>
+<pre><code class="language-bash">pip install -e &quot;.[dev]&quot;
+python -m harness bench
+python -m harness bench --scenarios all --open
+</code></pre>
 <p>在线：</p>
-<pre><code>export HARNESS_LLM_PROVIDER=anthropic   # 或 openai
-export HARNESS_LLM_API_KEY=...
-python -m harness run --agent llm --scenario self-correct</code></pre>
-<p><code>harness --version</code> 输出 <code>ai-harness 1.2.0</code>。</p>
+<pre><code class="language-bash">export OPENAI_API_KEY=...
+export ANTHROPIC_API_KEY=...
+python -m harness bench -e openai:gpt-4o-mini -e anthropic:claude-haiku-5-5 --repeats 3
+python -m harness bench -e replay:runs/bench/transcripts/openai-gpt-4o-mini/r1
+</code></pre>
+<p><code>harness --version</code> 输出 <code>ai-harness 1.3.0</code>。</p>
 <h2>已知限制</h2>
-<ul><li>只有模拟盘。没有交易所、订单簿、资金费或强平引擎。</li><li>一个 BTCUSDT 净头寸，只有市价单。</li><li>价格是合成的。默认限额是演示值。</li><li>Claude 5.5 的费用是占位价。</li><li>评测成绩是控制层对固定提议者的结果。在线模型可能不按脚本走。</li><li>多模型对比还没有做成场景。</li></ul>
+<ul><li>只有模拟盘。没有交易所、订单簿、资金费或强平引擎。</li><li>一个 BTCUSDT 净头寸，只有市价单。</li><li>价格是合成的。默认限额是演示值。</li><li>仓库里还没有在线模型排行榜。离线 bench 比的是脚本和录音。</li><li>Claude 5.5 的费用是占位价。<code>HARNESS_LLM_PRICE_*</code> 覆盖会作用于一次 bench 里的所有模型。</li><li>每个参评者还不能单独设 base URL。</li></ul>
 <h2>升级说明</h2>
-<p>从 1.1.0 升到 1.2.0 不改限额，也不要求迁移已有审计。新事件是追加的。<code>harness --version</code> 现在输出 <code>ai-harness 1.2.0</code>。</p>
+<p>从 1.2.0 升到 1.3.0 不改限额，也不要求迁移已有审计。<code>hypothesis</code> 是新的开发依赖，重新执行 <code>pip install -e ".[dev]"</code>。含 <code>NaN</code> 或无穷大的工具调用以前是工具错误，现在记为协议违规。<code>harness --version</code> 现在输出 <code>ai-harness 1.3.0</code>。</p>
   </article>
 </main>
 <script>

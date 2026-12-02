@@ -210,10 +210,10 @@ def _validity(intent: OrderIntent, ctx: RiskContext, estimate: Estimate) -> tupl
         return False, "PaperBTC demo accepts MARKET orders only."
     if intent.side not in {"BUY", "SELL"}:
         return False, "Side must be BUY or SELL."
-    if intent.quantity <= 0:
-        return False, "Quantity must be a positive BTC amount."
-    if intent.stop_loss is not None and intent.stop_loss <= 0:
-        return False, "Stop price must be positive."
+    if not math.isfinite(intent.quantity) or intent.quantity <= 0:
+        return False, "Quantity must be a positive, finite BTC amount."
+    if intent.stop_loss is not None and (not math.isfinite(intent.stop_loss) or intent.stop_loss <= 0):
+        return False, "Stop price must be positive and finite."
     return True, "Order shape is valid."
 
 
