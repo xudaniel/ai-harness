@@ -1,6 +1,6 @@
 PYTHONPATH := src
 
-.PHONY: demo replay aggressive bench test
+.PHONY: demo replay aggressive bench test smoke
 
 demo:
 	PYTHONPATH=$(PYTHONPATH) python -m harness run
@@ -16,3 +16,6 @@ bench:
 
 test:
 	PYTHONPATH=$(PYTHONPATH) python -m pytest
+
+smoke:
+	PYTHONPATH=$(PYTHONPATH) scripts/smoke.sh
