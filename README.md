@@ -110,9 +110,10 @@ Next on the roadmap: a committed live-model leaderboard and per-entrant base URL
 
 ```bash
 pytest
+scripts/smoke.sh   # or: make smoke
 ```
 
-CI runs the tests and one full paper session on every push. `tests/test_guardrail_properties.py` uses Hypothesis to throw thousands of random orders and tool-call sequences at the harness and checks that nothing fills unless the harness allowed or approved it.
+`scripts/smoke.sh` runs the same end-to-end checks as CI, with no key and no network: every committed scenario, the eval suite, and the bench, and it fails if any number drifts or anything leaks. `tests/test_guardrail_properties.py` uses Hypothesis to throw thousands of random orders and tool-call sequences at the harness and checks that nothing fills unless the harness allowed or approved it.
 
 ## Docs
 
